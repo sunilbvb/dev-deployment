@@ -22,9 +22,14 @@ from urllib.parse import parse_qs, urlparse
 import router
 from artifacts import download_tokens
 
+WEB_DIST_DIR = Path(__file__).resolve().parents[1] / "web" / "dist"
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
 SHARED_FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
 SHARED_ASSET_PREFIXES = ("css/", "js/", "assets/", "developer-dashboard-ui/")
+
+
+def _active_frontend_dir() -> Path:
+    return WEB_DIST_DIR if (WEB_DIST_DIR / "index.html").is_file() else FRONTEND_DIR
 
 _SERVER_AUTH_TOKEN = ""
 _ACTIVE_SERVER: Optional[http.server.ThreadingHTTPServer] = None
@@ -491,6 +496,9 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
             if parsed.path == "/api/deployment/server/service-status":
                 self.write_json(router.get_service_status())
                 return
+            if parsed.path in ("/api/deployment/server/keep-awake", "/api/deployment/keep-awake"):
+                self.write_json(router.get_keep_awake_status())
+                return
             if parsed.path == "/api/deployment/docs":
                 doc_name = query.get("doc", ["overview"])[0]
                 self.write_json(router.get_doc_content(doc_id=doc_name))
@@ -688,8 +696,9 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # Serve index.html with injected auth token for the legitimate dashboard
-        if parsed.path in ("", "/", "/index.html"):
-            index_path = FRONTEND_DIR / "index.html"
+        if parsed.path in ("", "/", "/index.html", "/legacy", "/legacy/", "/legacy/index.html"):
+            target_dir = FRONTEND_DIR if parsed.path.startswith("/legacy") else _active_frontend_dir()
+            index_path = target_dir / "index.html"
             if index_path.exists():
                 html = index_path.read_text(encoding="utf-8")
                 # The server listens on the LAN (for install links); only a page opened
@@ -713,15 +722,31 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
             return
         return super().do_GET()
 
-    def _is_safe_static_path(self, path: str) -> bool:
+    def _resolve_static_base_and_rel(self, path: str) -> tuple[Path, str]:
         parsed = urlparse(path)
         relative = parsed.path.lstrip("/") or "index.html"
+        if relative.startswith("legacy/"):
+            rel_legacy = relative[len("legacy/"):] or "index.html"
+            if rel_legacy.startswith("frontend/"):
+                return SHARED_FRONTEND_DIR.parent, rel_legacy
+            if rel_legacy.startswith(SHARED_ASSET_PREFIXES):
+                return SHARED_FRONTEND_DIR, rel_legacy
+            return FRONTEND_DIR, rel_legacy
+        if (WEB_DIST_DIR / "index.html").is_file():
+            dist_candidate = (WEB_DIST_DIR / relative).resolve()
+            if (dist_candidate == WEB_DIST_DIR.resolve() or WEB_DIST_DIR.resolve() in dist_candidate.parents) and dist_candidate.exists():
+                return WEB_DIST_DIR, relative
         if relative.startswith("frontend/"):
-            candidate = (SHARED_FRONTEND_DIR.parent / relative).resolve()
-            return candidate == SHARED_FRONTEND_DIR.parent or SHARED_FRONTEND_DIR.parent in candidate.parents
-        base_dir = SHARED_FRONTEND_DIR if relative.startswith(SHARED_ASSET_PREFIXES) else FRONTEND_DIR
-        candidate = (base_dir / relative).resolve()
-        return candidate == base_dir or base_dir in candidate.parents
+            return SHARED_FRONTEND_DIR.parent, relative
+        if relative.startswith(SHARED_ASSET_PREFIXES):
+            return SHARED_FRONTEND_DIR, relative
+        return FRONTEND_DIR, relative
+
+    def _is_safe_static_path(self, path: str) -> bool:
+        base_dir, relative = self._resolve_static_base_and_rel(path)
+        base_resolved = base_dir.resolve()
+        candidate = (base_resolved / relative).resolve()
+        return candidate == base_resolved or base_resolved in candidate.parents
 
     def do_POST(self) -> None:
         if not self._is_allowed_host():
@@ -1121,6 +1146,29 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                     str(data.get("app") or "").strip(), data.get("locales")))
                 return
 
+            if parsed.path == "/api/deployment/release-notes/auto":
+                self.write_json(router.save_notes_autofill(
+                    str(data.get("app") or "").strip(),
+                    changelog=data.get("changelog"),
+                    source_locale=data.get("sourceLocale"),
+                    translate=bool(data.get("translate")),
+                ))
+                return
+
+            if parsed.path == "/api/deployment/release-notes/translate":
+                self.write_json(router.translate_release_notes(
+                    app_id=str(data.get("app") or "").strip(),
+                    platform=str(data.get("platform") or "android").strip(),
+                    text=data.get("text"),
+                    source_locale=data.get("sourceLocale"),
+                    targets=data.get("targets"),
+                ))
+                return
+
+            if parsed.path == "/api/deployment/release-notes/translator-key":
+                self.write_json(router.set_translation_key(str(data.get("key") or "")))
+                return
+
             if parsed.path == "/api/deployment/metadata/update-build":
                 self.write_json(router.update_testflight_notes(
                     app_id=str(data.get("app") or "").strip(),
@@ -1149,6 +1197,10 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                 self.write_json({"success": True, "message": "Server shutting down gracefully..."})
                 def _do_shutdown():
                     time.sleep(0.3)
+                    try:
+                        router.shutdown_keep_awake()
+                    except Exception:
+                        pass
                     if _ACTIVE_SERVER:
                         try:
                             _ACTIVE_SERVER.shutdown()
@@ -1162,6 +1214,10 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                 self.write_json({"success": True, "message": "Server restarting in-place..."})
                 def _do_restart():
                     time.sleep(0.4)
+                    try:
+                        router.shutdown_keep_awake()
+                    except Exception:
+                        pass
                     if _ACTIVE_SERVER:
                         try:
                             _ACTIVE_SERVER.server_close()
@@ -1179,6 +1235,17 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
 
             if parsed.path == "/api/deployment/server/install-service":
                 self.write_json(router.install_systemd_service())
+                return
+
+            if parsed.path in ("/api/deployment/server/keep-awake", "/api/deployment/keep-awake"):
+                raw_enabled = data.get("enabled")
+                if raw_enabled is None:
+                    current = router.get_keep_awake_status()
+                    enabled = not bool(current.get("enabled"))
+                else:
+                    enabled = bool(raw_enabled)
+                auto_off = data["autoOff"] if isinstance(data.get("autoOff"), bool) else None
+                self.write_json(router.set_keep_awake(enabled=enabled, auto_off=auto_off))
                 return
 
             if parsed.path == "/api/deployment/execute":
@@ -1214,7 +1281,7 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                 res = router.execute_command(
                     app_id,
                     target_cmd["key"],
-                    runner=target_cmd.get("runner", req_runner),
+                    runner=router.resolve_runner(target_cmd, req_runner),
                     env=req_flavor or target_cmd.get("flavor", "dev"),
                     template_id=target_cmd.get("templateId", req_template_id),
                     flavor=target_cmd.get("flavor", req_flavor),
@@ -1252,6 +1319,7 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                     clean_build=clean_build,
                     release_notes=release_notes,
                     stop_on_error=stop_on_error,
+                    confirmed=data.get("confirmed") is True,
                 )
                 self.write_json(res, status=200 if res.get("success") else 400)
                 return
@@ -1348,16 +1416,8 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                     logging.exception("Failed to reset request workspace")
 
     def translate_path(self, path: str) -> str:
-        parsed = urlparse(path)
-        relative = parsed.path.lstrip("/") or "index.html"
-
-        if relative.startswith("frontend/"):
-            return str((SHARED_FRONTEND_DIR.parent / relative).resolve())
-
-        if relative.startswith(SHARED_ASSET_PREFIXES):
-            return str((SHARED_FRONTEND_DIR / relative).resolve())
-
-        return str((FRONTEND_DIR / relative).resolve())
+        base_dir, relative = self._resolve_static_base_and_rel(path)
+        return str((base_dir / relative).resolve())
 
     def serve_app_icon(self, raw_url: str) -> None:
         if not raw_url or raw_url.startswith(("http://", "https://")):
@@ -1449,6 +1509,10 @@ def main() -> int:
     finally:
         try:
             router.stop_cache_warmer_daemon()
+        except Exception:
+            pass
+        try:
+            router.shutdown_keep_awake()
         except Exception:
             pass
         server.server_close()

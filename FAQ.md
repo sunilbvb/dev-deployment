@@ -130,6 +130,13 @@ Clicking the **Server Status Badge** (`Server: Online` / `Server: Offline`) at t
 - Copy terminal launcher commands or install desktop/systemd launchers.
 - Switch listening ports if `18112` is occupied.
 
+### How do I prevent my computer from sleeping during long builds and let it sleep again afterward?
+Click the **Keep Awake: Off** button in the top-right header of the console:
+1. **Immediate Sleep Lock:** The backend activates a native OS sleep inhibitor (`caffeinate -i -s` on macOS, `systemd-inhibit` on Linux, or `SetThreadExecutionState` on Windows). The button switches to **Keep Awake: On** (when a build is running) or **Keep Awake: Armed** (if enabled before starting a build).
+2. **Queue & Pipeline Safe:** Unlike per-process sleep wrappers, the lock remains held seamlessly across multi-step pipelines, chained auto-releases, Cloud CI jobs, and sequential Deployment Queue items without dropping between steps.
+3. **Auto-Toggle Off:** As soon as all running jobs, active pipelines, and non-paused queue items complete, the backend automatically releases the OS inhibitor, flips the button back to **Keep Awake: Off**, and notifies you so your workstation can sleep normally.
+4. **Hardware Lid Note (macOS):** `caffeinate` prevents idle sleep while the MacBook lid is open (or in clamshell mode connected to power and an external display). Closing a MacBook lid on battery without an external display triggers hardware sleep at the macOS power-management level.
+
 ### How do I start, stop, and restart the server from CLI?
 The repository provides background daemon management scripts in `features/deployment/bin/`:
 ```bash
@@ -606,19 +613,13 @@ Send an HTTP POST request to `/api/deployment/webhook/incoming`:
 
 ---
 
-## 15. UI Architecture & developer-dashboard-ui Design System
+## 15. UI Architecture & Meta Astryx Design System
 
-### Where does the styling and CSS design system come from?
-The user interface is built on **`developer-dashboard-ui`**, a universal, standalone design system located in `frontend/developer-dashboard-ui/`.
-- All visual components (`.ui-button`, `.ui-badge`, `.ui-card`, `.ui-alert`, `.ui-modal`, `.ui-segmented-control`, `.ui-terminal`, `.ui-grid`, `.ui-page-shell`) adhere strictly to the design system.
-- No bespoke CSS overrides or ad-hoc stylesheets are placed in application folders.
-- CSS is bundled into `frontend/developer-dashboard-ui/dist/ui.css` via `python3 bundle.py`.
-
-### How does the frontend handle offline loading?
-The stylesheet loader in `index.html` implements progressive fallbacks:
-1. Primary: Local bundled stylesheet `../../../frontend/developer-dashboard-ui/dist/ui.css`.
-2. Fallback 1: Local HTTP server route `/developer-dashboard-ui/dist/ui.css`.
-3. Fallback 2: Fast global jsDelivr CDN (`https://cdn.jsdelivr.net/gh/sunilbvb/developer-dashboard-ui@main/dist/ui.css`).
+### Where does the styling and UI component system come from?
+The primary web console (`features/deployment/web/`) is built with **React 19 + TypeScript** on Meta's open-source **Astryx** design system (`@astryxdesign/core`, `@astryxdesign/theme-neutral`, and StyleX, MIT license).
+- All views use Astryx primitives (`AppShell`, `TopNav`, `SideNav`, `Dialog`, `AlertDialog`, `ClickableCard`, `SegmentedControl`, `TabList`, `CodeBlock`, `Banner`, `Badge`) with built-in dark/light mode switching.
+- Built static assets (`features/deployment/web/dist/`) are bundled and served directly by `server.py` at `/`, so running `./start.sh` does not require Node.js.
+- The legacy vanilla JS UI (`features/deployment/frontend/` + `developer-dashboard-ui`) remains available at `/legacy/` (and as an automatic fallback if `web/dist/` is absent).
 
 ---
 
@@ -739,6 +740,7 @@ Building your own internal build server is **often significantly more secure tha
 | **"No package name found for flavor"** | Android `applicationId` missing from Gradle config. | Run **Auto-Scan App** in Configure → General or manually enter the package ID. |
 | **"Asset larger than 500 KB stored uncompressed"** | Large raw files packed into AAB without compression. | Optimize asset sizes or enable compression in `android/app/build.gradle`. |
 | **"SERVER: OFFLINE" badge while server process is running** | Frontend sent `X-Workspace` header on fetch, and backend router lacked direct `config` attribute. | Fixed in v2.4.0 — `router.py` now exports `config` and `_extract_request_workspace()` is wrapped in guarded try/except. |
+| **iOS: "There is no XCFramework found at '…/build/ios/SourcePackages/artifacts/…'"** | Xcode's Swift Package cache lists a binary framework (e.g. Sentry) that was deleted, usually because a job was stopped while `build/` was being wiped. Xcode trusts the cache and never downloads it again. | Build again: every iOS build now checks the cache and removes it when a listed framework is missing. By hand: `rm -rf build/ios/SourcePackages` in the app folder. |
 | **"Choose project folder" button gets stuck / disabled** | Native dialog threw an unhandled error or headless server lacked GUI display, leaving button disabled. | Fixed in v2.4.0 — `browseBtn` now safely resets in `finally`, supports direct path paste/typing, and gracefully falls back to text input. |
 
 ---
@@ -976,6 +978,9 @@ Here are the high-impact mobile automation features built into the Dev Deploymen
 - **Are release notes required?** No. A build or upload never fails because notes are missing; the console prints one info line and goes on.
 - **How do I add them?** Select an upload command: a *Release notes* box appears under it, autofilled from this build's notes, the shared default or the last build's. Edit, clear, or press *Use last build's notes*, then click **Run** — there is no extra confirmation. Other ways: `RELEASE_NOTES_JSON='{"en-US":"…","de-DE":"…"}'`, `RELEASE_NOTES="…"`, or fastlane metadata files.
 - **Which languages?** Per app. Add/remove chips in the box (saved as `release_locales`), or press **Languages from store** to read the store listing's languages (needs the Play service account / Apple key). Without a setting it uses the existing metadata folders, else `en-US`.
+- **Can the notes fill themselves in, in English and German?** Yes, per app: Release notes ▸ *Auto-fill*. Tick *Fill it from this version's section of CHANGELOG.md* and *Translate the other languages with DeepL*, paste a DeepL API key (or set `DEEPL_API_KEY`) and press *Save auto-fill*. From then on every Run panel, pipeline and queue upload takes `en-US` from the changelog and translates `de-DE` (and any other language). Only features and fixes go in; the key stays in `~/.config/dev-deployment/`, outside the project.
+- **The German translation is wrong. What now?** Edit it in the Run panel before you click Run (typed text is kept and wins), or save your own text for that build in History. A language's own per-build file always beats a translation.
+- **I don't want German at all for one app.** Remove `de-DE` from the language chips. With auto-translate on, any language left empty is translated at upload.
 - **I forgot the notes. Can I fix it?** History → **Release notes** on the upload: see/add/edit per language and **Save**. On iOS, **Save & publish to TestFlight** updates that build (enter the build number and bundle ID if not prefilled). On Android, Save only: Google Play cannot edit a published release, and uploads stay `completed` (no draft mode). Saved notes apply to the next upload of that build number.
 - **Why is an iOS upload with notes slower?** TestFlight attaches notes only after Apple finishes processing the build, so the upload waits. Without notes it returns immediately.
 - **Which file wins?** Run panel → `RELEASE_NOTES_JSON` → `RELEASE_NOTES` → `changelogs/<build>.txt` / `release_notes_<build>.txt` → `default.txt` / `release_notes.txt`.

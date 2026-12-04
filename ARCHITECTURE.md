@@ -211,7 +211,7 @@ Pre-flight verification, health monitoring, and zero-cable installation:
 
 ## 📝 Release Notes Flow
 
-Notes are optional and per language. `POST /execute {releaseNotes}` → `jobs.execute_command` puts them in the job environment as `RELEASE_NOTES_JSON` → the upload script calls `exportReleaseNotes` (`project_resolver.sh`), which resolves `{locale: text}` via `metadata/release_notes.py` (`RELEASE_NOTES_JSON` → `RELEASE_NOTES` → per-build file → default file) and never fails → the Fastfile sends it to Play (`release_notes`) or TestFlight (`localized_build_info`). On job success `jobs._record_history_entry` records `platform`, `buildNumber`, `releaseNotes` and saves the notes as that build's files, which the History dialog edits later. iOS "publish" runs the fixed `update_testflight_notes` lane with values as environment variables only. Details and pending work: [docs/proposals/0003-release-notes.md](docs/proposals/0003-release-notes.md).
+Notes are optional and per language. `POST /execute {releaseNotes}` → `jobs.execute_command` puts them in the job environment as `RELEASE_NOTES_JSON` → the upload script calls `exportReleaseNotes` (`project_resolver.sh`), which resolves `{locale: text}` via `metadata/release_notes.py` (`RELEASE_NOTES_JSON` → `RELEASE_NOTES` → per-build file → default file; with the app's opt-in auto-fill, `metadata/notes_autofill.py` fills the source language from the changelog section and translates the others with DeepL, printing one log line per language) and never fails → the Fastfile sends it to Play (`release_notes`) or TestFlight (`localized_build_info`). On job success `jobs._record_history_entry` records `platform`, `buildNumber`, `releaseNotes` and saves the notes as that build's files, which the History dialog edits later. iOS "publish" runs the fixed `update_testflight_notes` lane with values as environment variables only. Details and pending work: [docs/proposals/0003-release-notes.md](docs/proposals/0003-release-notes.md).
 
 ---
 
@@ -285,9 +285,9 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `pipelines/` | Visual pipeline model, step execution engine, custom shell steps, continue-on-failure handling, step reordering, persistent pipeline storage (`storage.py`, `engine.py`) | `load_pipelines`, `save_pipeline`, `delete_pipeline`, `execute_pipeline`, `get_pipeline_run`, `stop_pipeline_run` |
 | `deploy_queue/` | Sequential FIFO multi-app build queue, worker thread, pause/resume, reordering, stop-on-error, and JSON persistence (`engine.py`, `storage.py`) | `get_queue_status`, `add_to_queue`, `remove_from_queue`, `reorder_queue`, `clear_queue`, `pause_queue`, `resume_queue`, `stop_current_queue_item`, `retry_queue_item` |
 | `notifications/` | Universal webhook dispatch (Slack, Discord, Teams, Google Chat, WhatsApp Meta Cloud/Twilio, Custom Templates), payload templating, incoming CI/CD ingestion gateway with HMAC SHA-256 / token validation (`templates.py`, `channels.py`, `incoming.py`) | `send_deployment_notification`, `test_notification_channel`, `handle_incoming_webhook`, `render_template` |
-| `server_manager/` | Server process lifecycle management, desktop launcher generation (`.desktop`), and systemd user service registration (`paths.py`, `desktop.py`, `service.py`) | `get_server_status`, `install_desktop_launcher`, `install_systemd_service`, `get_service_status` |
+| `server_manager/` | Server process lifecycle management, desktop launcher generation (`.desktop`), systemd user service registration, and cross-platform Keep Awake sleep inhibitor (`paths.py`, `desktop.py`, `service.py`, `power.py`) | `get_server_status`, `install_desktop_launcher`, `install_systemd_service`, `get_service_status`, `get_keep_awake_status`, `set_keep_awake`, `sync_keep_awake`, `shutdown_keep_awake` |
 | `docs_provider.py` | In-app documentation repository provider, dynamic Markdown overview generator, and document security validator | `list_available_docs`, `get_doc_content` |
-| `metadata/` | Store metadata editor and mobile update card preview (`store_metadata.py`); optional multi-language per-build release notes, app languages, store-language lookup and per-build publish (`release_notes.py`); TestFlight notes updater running the fixed `update_testflight_notes` lane (`notes_updater.py`) | `get_store_metadata`, `save_store_metadata`, `preview_store_card`, `get_release_notes`, `save_release_notes`, `resolve_notes_map`, `get_app_locales`, `set_app_locales`, `fetch_store_locales`, `update_build_notes`, `update_testflight_notes` |
+| `metadata/` | Store metadata editor and mobile update card preview (`store_metadata.py`); optional multi-language per-build release notes, app languages, store-language lookup and per-build publish (`release_notes.py`); TestFlight notes updater running the fixed `update_testflight_notes` lane (`notes_updater.py`); opt-in auto-fill from the changelog + DeepL translation with an on-disk cache in the user config folder (`notes_autofill.py`) | `get_store_metadata`, `save_store_metadata`, `preview_store_card`, `get_release_notes`, `save_release_notes`, `resolve_notes_map`, `translate_notes`, `notes_autofill.fill`, `notes_autofill.save_settings`, `get_app_locales`, `set_app_locales`, `fetch_store_locales`, `update_build_notes`, `update_testflight_notes` |
 | `artifacts/` | Local APK/AAB/IPA build artifact scanning, safe path resolution, file metadata extraction, Apple OTA `manifest.plist` generation, local download endpoints, and Crash Symbol Vault (`symbols.py`, `scanner.py`, `distributor.py`, `download_tokens.py`, `network.py`) | `find_apk_artifact`, `find_ipa_artifact`, `resolve_safe_apk_path`, `resolve_safe_ipa_path`, `get_apk_download_info`, `get_ipa_download_info`, `generate_ota_manifest_plist`, `scan_symbols`, `package_symbols_zip` |
 | `automation/` | Mobile automation suite: Wireless ADB device discovery (`adb_manager.py`), compilation bottleneck profiler (`build_profiler.py`), silent cache warmer (`cache_warmer.py`), cloud CI runner (`github_actions.py`), and semantic version bumper & conventional commit changelog (`version_bumper.py`) | `get_adb_devices`, `connect_wireless_adb`, `push_apk_to_devices`, `get_job_build_profile`, `get_cache_warmer_status`, `trigger_cache_warm`, `start_cache_warmer_daemon`, `dispatch_workflow`, `get_version_info`, `bump_version`, `generate_changelog` |
 | `qr/` | Pure Python QR code generation (zero external pip dependencies), GF(256) Reed-Solomon engine, SVG/ASCII renderers (`matrix.py`, `renderer.py`) | `generate_qr_matrix`, `generate_qr`, `qr_svg`, `qr_ascii` |
@@ -299,9 +299,21 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 
 ---
 
-### Frontend — Dashboard
+### Frontend — Astryx React UI & Legacy Fallback
 
-`features/deployment/frontend/`
+`features/deployment/web/` (React 19 + TypeScript + Meta **Astryx** `@astryxdesign/core`, built with Vite into `features/deployment/web/dist/` and served by `server.py` at `/`):
+
+| File | What it owns |
+|---|---|
+| `src/App.tsx`, `src/main.tsx` | Root Astryx `<Theme>` (`neutralTheme`), `<AppShell>`, `<TopNav>`, `<SideNav>`, workspace/app/flavor selection, command & pipeline cards, offline demo mode |
+| `src/api/client.ts` | Centralized `apiFetch` injecting `X-API-Token` & `X-Workspace` and typed wrappers for `/api/deployment/*` |
+| `src/types.ts` | TypeScript interfaces matching backend REST schemas |
+| `src/components/ImportProjectDialog.tsx` | Native folder picker, path inspector, and project import |
+| `src/components/ExecutionPanel.tsx` | Run/Queue/Stop controls, PROD confirmation `AlertDialog`, inline multi-locale release notes, Live Terminal, and History tab |
+| `src/components/ToolsModals.tsx` | Astryx dialogs for App Doctor, Sentinel, Build Queue, QR & Wireless ADB, Build Size & Profiler, Deep Links, Security, Symbols, Version Bumper, Store Metadata, Docs, and Server Console |
+| `src/components/ConfigureDialog.tsx` | Configure modal tabs: General & Identifiers, Keys & Credentials, Pipelines builder, Webhooks, and GitHub Actions |
+
+`features/deployment/frontend/` (legacy vanilla JS UI, served at `/legacy/` or as fallback if `web/dist/` is absent):
 
 | File | What it owns |
 |---|---|
@@ -313,7 +325,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `modules/dashboard/app_sentinel.js` | Signing certificate & keystore expiration sentinel alerts, warnings banner, and expiration details modal |
 | `modules/dashboard/app_doctor.js` | Pre-flight App Doctor diagnostics runner, categorized health checks, and actionable fix recommendations |
 | `modules/dashboard/app_deep_links.js` | Pre-release Deep Link & Universal Link Validator testing live AssetLinks and Apple AASA endpoints |
-| `modules/dashboard/app_release_notes.js` | Release-notes editor component: inline in the Run panel (no confirmation) and in the History "Release notes" dialog; language chips, last-build reuse, store-language fetch, iOS publish |
+| `modules/dashboard/app_release_notes.js` | Release-notes editor component: inline in the Run panel (no confirmation) and in the History "Release notes" dialog; language chips, last-build reuse, store-language fetch, iOS publish; Run panel *Auto-fill* settings (changelog, DeepL, key) and per-language origin labels |
 | `modules/dashboard/app_metadata.js` | Store Metadata & Localized Release Notes editor, 500-char Play Store limit enforcement, and update card mockup |
 | `modules/dashboard/app_symbols.js` | Zero-Friction Crash Symbol Vault table, ProGuard mapping / dSYM file details, and 1-click zip export |
 | `modules/dashboard/app_version_bump.js` | Semantic version bumper (+1 Patch, Minor, Major, Build) and Conventional Commit Markdown & Play Store notes generator |
@@ -325,6 +337,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `modules/dashboard/app_build_size.js` | Build size inspector, ZIP central directory analysis, uncompressed asset warnings, and historical diffing |
 | `modules/dashboard/app_docs.js` | In-app documentation and user guide viewer with Markdown rendering and search filter |
 | `modules/dashboard/app_server.js` | Server Console modal: uptime, memory, health check, restart/stop controls, and 1-click desktop/systemd launchers |
+| `modules/dashboard/app_keep_awake.js` | Header **Keep Awake** toggle controller: prevents OS idle sleep during builds/queues and shows auto-off notifications when work completes |
 | `modules/dashboard/app_demo.js` | Offline Welcome Console and interactive simulated demo mode |
 | `modules/dashboard/app_queue.js` | Deployment build queue modal, live timeline, reorder controls, pause/resume, and instant add-to-queue integration |
 | `modules/setup/setup_scanner.js` | Configure Auto-Scan: static code inspection for bundle IDs, package names, flavors, and keystores |
@@ -362,7 +375,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `core/fastlane_utils.sh` | Deployment Fastlane folder and Fastfile locators (`resolveDeploymentFastlaneDir`) |
 | `core/project_resolver.sh` | App folder, package name, service account, and JSON configuration extractors (`resolveAppDir`, `resolvePlayServiceAccount`, `resolveAndroidPackageName`, `getValueByKey`, `exportAppContents`) |
 | `core/retry_utils.sh` | Resilient store upload retry engine (`_retryUpload`): retries transient failures up to 3x, then classifies each failure using `core/known_store_errors.tsv`; kills its watchdog `sleep` so the output pipe closes promptly |
-| `core/known_store_errors.tsv` | Known store errors, one per line: `class<TAB>pattern (ERE)<TAB>hint`. `duplicate` = already uploaded, treated as success; `permanent` = retrying cannot help, fail at once and print the hint. Add a line to teach the tool a new error; override the path with `KNOWN_STORE_ERRORS_FILE` |
+| `core/known_store_errors.tsv` | Known store errors, one per line: `class<TAB>pattern (ERE)<TAB>hint[<TAB>detail function]`. `duplicate` = already uploaded, treated as success; `permanent` = retrying cannot help, fail at once and print the hint. The optional detail function prints exact Why/Fix lines from live data (e.g. `explainPlayVersionCodeConflict` compares the AAB's versionCode with each Play track); if it returns non-zero the hint is used. Add a line to teach the tool a new error; override the path with `KNOWN_STORE_ERRORS_FILE` |
 | `core/release_commands.sh` | Release tool CLI wrappers (`releasePreview`, `releaseChangelog`, `releaseCommit`, `releaseTag`, `releasePush`, `releaseBumpPatch`, `releaseUndo`) |
 | `core/multiplatform.sh` | Combined Android + iOS build and deploy orchestrator sharing a single version bump (`deployBothPlatforms`); iOS still runs if Android fails, and both exit codes are reported |
 | `core/build_profiles.json` | Named build profiles & environment configurations |
@@ -386,7 +399,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | File | What it owns |
 |---|---|
 | `ios/ios_utils.sh` | `buildIPA`, `deployIPA`, `uploadIPA`, `buildAndUploadIOS`, `findIpaFile`; Apple key resolution (console env vars first) |
-| `ios/ios_build.sh` | `buildIPARaw`: CocoaPods, Xcode archive/export, export options, optional device install |
+| `ios/ios_build.sh` | `buildIPARaw`: CocoaPods, Swift Package cache repair, Xcode archive/export, export options, optional device install |
 | `ios/ios_upload.sh` | `uploadIPARaw`: TestFlight upload via fastlane or `altool` |
 | `ios/ios_diagnostics.sh` | iOS error messages and environment checks |
 

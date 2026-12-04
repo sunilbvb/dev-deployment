@@ -19,12 +19,11 @@ Always structure and organize codebase files according to clean industry and mod
   - `config_modules/`: Workspace layout, Melos monorepo, and Dart pub workspaces.
 - **Backward Compatibility**: If any file is relocated, leave a backward-compatibility module shim (`sys.modules[__name__] = _impl`) so no tests or scripts break.
 
-### 2. Frontend (Vanilla JS + Design System)
-- **Single Responsibility**: Never combine multiple feature domains into a single script.
-- **Structured Sub-Folders**:
-  - `features/deployment/frontend/modules/dashboard/`: Runtime feature controllers for the main deployment view (`app_workspace.js`, `app_sentinel.js`, `app_doctor.js`, `app_apk_qr.js`, `app_adb.js`, `app_profiler.js`, `app_cache_warmer.js`, `app_build_size.js`, `app_docs.js`, `app_server.js`, `app_demo.js`).
-  - `features/deployment/frontend/modules/setup/`: Configure dialog tab controllers (`setup_scanner.js`, `setup_webhooks.js`, `setup_pipelines.js`, `setup_credentials.js`, `setup_github.js`).
-- **No Build Step**: Plain vanilla JavaScript ES-friendly scripts loaded cleanly via `<script src="...">`.
+### 2. Frontend (React + Meta Astryx UI & Legacy Fallback)
+- **Primary UI (`features/deployment/web/`)**: TypeScript + React 19 + Meta's **Astryx** (`@astryxdesign/core`, `@astryxdesign/theme-neutral`, StyleX) built with Vite (`npm run build` outputs static assets to `features/deployment/web/dist/`, served automatically by `server.py` at `/`).
+  - Keep modules organized by responsibility under `features/deployment/web/src/`: `api/client.ts`, `types.ts`, and `components/` (`ImportProjectDialog.tsx`, `ExecutionPanel.tsx`, `ToolsModals.tsx`, `ConfigureDialog.tsx`).
+  - Pre-built `features/deployment/web/dist/` is kept in the repository so `./start.sh` requires zero Node.js runtime dependencies for end users.
+- **Legacy Vanilla JS Fallback (`features/deployment/frontend/`)**: Plain vanilla JS modules under `modules/dashboard/` and `modules/setup/` remain accessible at `/legacy/` (and as automatic fallback if `web/dist/` is missing).
 
 ### 3. Living Documentation
 - Whenever code is added, updated, or reorganized, immediately update:
