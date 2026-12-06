@@ -1,6 +1,7 @@
 import artifacts
 import automation
 import build_size
+import config
 import credentials
 import deploy_queue
 import docs_provider
@@ -32,6 +33,7 @@ from config import (
 from commands import (
     get_commands as commands_get_commands,
     regenerate_commands as commands_regenerate_commands,
+    resolve_runner as commands_resolve_runner,
 )
 from p8 import upload_p8_key as p8_upload_p8_key
 from jobs import (
@@ -59,6 +61,7 @@ execute_command = jobs_execute_command
 stop_job = jobs_stop_job
 save_deploy_config = config_save_deploy_config
 regenerate_commands = commands_regenerate_commands
+resolve_runner = commands_resolve_runner
 scan_all_apps_config = config_scan_all_apps_config
 add_app = config_add_app
 set_active_workspace = config_set_active_workspace
@@ -68,6 +71,7 @@ import_credential_path = credentials.import_credential_path
 import_credential_bytes = credentials.import_credential_bytes
 remove_credential = credentials.remove_credential
 get_credentials_status = credentials.get_credentials_status
+set_translation_key = credentials.set_translation_key
 pick_path = picker.pick_path
 check_system_health = config_check_system_health
 get_workspace_root = config_get_workspace_root
@@ -127,6 +131,9 @@ get_server_status_info = docs_provider.get_server_status_info
 install_desktop_launcher = server_manager.install_desktop_launcher
 install_systemd_service = server_manager.install_systemd_service
 get_service_status = server_manager.get_service_status
+get_keep_awake_status = server_manager.get_keep_awake_status
+set_keep_awake = server_manager.set_keep_awake
+shutdown_keep_awake = server_manager.shutdown_keep_awake
 
 # Feature 1: Deep Link & Universal Link Validator
 validate_app_deep_links = doctor.validate_app_deep_links
@@ -144,6 +151,8 @@ update_build_notes = metadata.release_notes.update_build_notes
 set_app_locales = metadata.release_notes.set_app_locales
 fetch_store_locales = metadata.release_notes.fetch_store_locales
 default_identifier = metadata.release_notes.default_identifier
+translate_release_notes = metadata.release_notes.translate_notes
+save_notes_autofill = metadata.release_notes.notes_autofill.save_settings
 
 # Feature 3: Crash Symbol Vault
 scan_symbols = artifacts.scan_symbols

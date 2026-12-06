@@ -189,6 +189,7 @@ def _execute_pipeline_worker(run_id: str, app: str, lock_key: str) -> None:
             jobs._APP_LOCKS.pop(app, None)
 
     _record_pipeline_history(run)
+    jobs._notify_power_manager(work_started=False)
     try:
         import notifications
         notifications.notify_pipeline_finished(run)
@@ -295,6 +296,7 @@ def run_pipeline(
             "workspace": str(ws_root.resolve()),
         }
 
+    jobs._notify_power_manager(work_started=True)
     jobs._start_in_context(_execute_pipeline_worker, run_id, app, lock_key)
     return {
         "success": True,

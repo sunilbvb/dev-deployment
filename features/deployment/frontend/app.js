@@ -999,6 +999,9 @@ function finishExecution() {
         writeTerminal(`⏱ Total time: ${formatDuration(total)}`, 'muted');
     }
     stopTimer();
+    if (typeof window.refreshKeepAwakeStatus === 'function') {
+        window.refreshKeepAwakeStatus();
+    }
 }
 
 async function executePipelineSelected(confirmed = false) {

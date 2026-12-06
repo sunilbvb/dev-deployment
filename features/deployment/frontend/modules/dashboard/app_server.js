@@ -105,6 +105,9 @@ function updateServerStatusUI(isOnline, info = {}) {
     };
     updateButtons(els.serverStartBtn, els.serverRestartBtn, els.serverStopBtn, els.serverEndBtn);
     updateButtons(els.cfgServerStartBtn, els.cfgServerRestartBtn, els.cfgServerStopBtn, els.cfgServerEndBtn);
+    if (typeof window.applyKeepAwakeStatus === 'function') {
+        window.applyKeepAwakeStatus(isOnline ? (info.keepAwake || null) : null);
+    }
     refreshIcons();
 }
 

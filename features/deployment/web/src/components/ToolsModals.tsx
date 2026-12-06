@@ -991,6 +991,17 @@ export const ToolsModals: React.FC<ToolsModalsProps> = ({
                     Default root: {serverDetails.workspaceRoot}
                   </Text>
                 )}
+                {serverDetails?.keepAwake && (
+                  <Text type="supporting" color="secondary">
+                    Keep Awake:{' '}
+                    {serverDetails.keepAwake.enabled
+                      ? serverDetails.keepAwake.hasActiveWork
+                        ? 'On (Active build)'
+                        : 'Armed (Auto-off after build)'
+                      : 'Off'}{' '}
+                    · Method: {serverDetails.keepAwake.method || 'none'}
+                  </Text>
+                )}
                 <HStack gap={2} wrap="wrap">
                   <Button
                     label="Restart Server"

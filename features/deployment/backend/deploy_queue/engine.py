@@ -34,7 +34,7 @@ _STOP_EVENT = threading.Event()
 
 
 def _ensure_initialized() -> None:
-    global _QUEUE_ITEMS, _QUEUE_INITIALIZED
+    global _QUEUE_ITEMS, _QUEUE_INITIALIZED, _IS_PAUSED
     with _QUEUE_LOCK:
         if not _QUEUE_INITIALIZED:
             _QUEUE_ITEMS = load_queue()
@@ -43,11 +43,53 @@ def _ensure_initialized() -> None:
                     item["status"] = "failed"
                     item["error"] = "Server interrupted during execution"
                     item["finishedAt"] = time.time()
+            # Items left from before a restart wait for an explicit Resume, so the
+            # next "Add to Queue" never starts old (possibly store) deploys.
+            if any(item.get("status") == "pending" for item in _QUEUE_ITEMS):
+                _IS_PAUSED = True
             _QUEUE_INITIALIZED = True
 
 
 def _generate_item_id() -> str:
     return f"qitem_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+
+
+POLL_SECONDS = 0.5
+# Final job / pipeline run statuses (jobs.py, pipelines/engine.py) -> queue item status.
+_ITEM_STATUS = {"success": "completed", "error": "failed", "stopped": "cancelled"}
+TERMINAL_STATUSES = tuple(_ITEM_STATUS)
+# Retrying a running or pending item would run the same build twice.
+RETRYABLE_STATUSES = ("failed", "cancelled")
+
+
+def _wait_for_job(item: dict[str, Any], job_id: Optional[str]) -> tuple[str, Optional[int], Optional[str]]:
+    """Wait for a job, following auto-release chains, and return (status, return code, error).
+
+    jobs.get_job returns {"success", "job": {...}}. An upload with auto-release ends
+    as "success" with chainedJobId; the item finishes when that release job does.
+    """
+    while job_id and not _STOP_EVENT.is_set():
+        with _QUEUE_LOCK:
+            item["jobId"] = job_id
+            save_queue(_QUEUE_ITEMS)
+        while not _STOP_EVENT.is_set():
+            time.sleep(POLL_SECONDS)
+            res = jobs.get_job(job_id)
+            if not res.get("success"):
+                return "failed", None, res.get("error") or f"Job {job_id} not found"
+            job = res.get("job") or {}
+            j_status = job.get("status")
+            if j_status not in TERMINAL_STATUSES:
+                continue
+            if j_status == "success" and job.get("chainedJobId"):
+                job_id = job["chainedJobId"]
+                break
+            return_code = job.get("return_code", 0 if j_status == "success" else 1)
+            error = None
+            if j_status != "success":
+                error = (job.get("error") or "").strip()[-2000:] or f"Command exited with status {j_status}"
+            return _ITEM_STATUS[j_status], return_code, error
+    return "failed", None, "Queue worker stopped" if _STOP_EVENT.is_set() else "Command started without a job id"
 
 
 def _worker_loop() -> None:
@@ -56,27 +98,32 @@ def _worker_loop() -> None:
 
     while not _STOP_EVENT.is_set():
         next_item: Optional[dict[str, Any]] = None
+        should_exit = False
 
         with _QUEUE_LOCK:
             if _IS_PAUSED:
                 _WORKER_THREAD = None
-                return
+                should_exit = True
+            else:
+                for it in _QUEUE_ITEMS:
+                    if it.get("status") == "pending":
+                        next_item = it
+                        break
 
-            for it in _QUEUE_ITEMS:
-                if it.get("status") == "pending":
-                    next_item = it
-                    break
+                if not next_item:
+                    _ACTIVE_ITEM_ID = None
+                    _WORKER_THREAD = None
+                    should_exit = True
+                else:
+                    _ACTIVE_ITEM_ID = next_item["id"]
+                    next_item["status"] = "running"
+                    next_item["startedAt"] = time.time()
+                    next_item["error"] = None
+                    save_queue(_QUEUE_ITEMS)
 
-            if not next_item:
-                _ACTIVE_ITEM_ID = None
-                _WORKER_THREAD = None
-                return
-
-            _ACTIVE_ITEM_ID = next_item["id"]
-            next_item["status"] = "running"
-            next_item["startedAt"] = time.time()
-            next_item["error"] = None
-            save_queue(_QUEUE_ITEMS)
+        if should_exit:
+            jobs._notify_power_manager(work_started=False)
+            return
 
         item_id = next_item["id"]
         item_type = next_item.get("type", "command")
@@ -117,11 +164,14 @@ def _worker_loop() -> None:
                         save_queue(_QUEUE_ITEMS)
 
                     while not _STOP_EVENT.is_set():
-                        time.sleep(0.5)
+                        time.sleep(POLL_SECONDS)
                         prun = pipelines.get_pipeline_run(run_id)
-                        p_status = prun.get("status")
-                        if p_status in ("success", "error", "stopped"):
-                            status = "completed" if p_status == "success" else ("cancelled" if p_status == "stopped" else "failed")
+                        if not prun.get("success"):
+                            error_msg = prun.get("error") or f"Pipeline run {run_id} not found"
+                            break
+                        p_status = (prun.get("run") or {}).get("status")
+                        if p_status in TERMINAL_STATUSES:
+                            status = _ITEM_STATUS[p_status]
                             return_code = 0 if p_status == "success" else 1
                             if p_status != "success":
                                 error_msg = f"Pipeline {pipeline_id} {p_status}"
@@ -149,21 +199,7 @@ def _worker_loop() -> None:
                     status = "failed"
                     error_msg = cmd_res.get("error", "Command failed to start")
                 else:
-                    job_id = cmd_res.get("jobId")
-                    with _QUEUE_LOCK:
-                        next_item["jobId"] = job_id
-                        save_queue(_QUEUE_ITEMS)
-
-                    while not _STOP_EVENT.is_set():
-                        time.sleep(0.5)
-                        j = jobs.get_job(job_id)
-                        j_status = j.get("status")
-                        if j_status in ("success", "error", "stopped"):
-                            status = "completed" if j_status == "success" else ("cancelled" if j_status == "stopped" else "failed")
-                            return_code = j.get("return_code", 0 if j_status == "success" else 1)
-                            if j_status != "success":
-                                error_msg = j.get("error") or f"Command exited with status {j_status}"
-                            break
+                    status, return_code, error_msg = _wait_for_job(next_item, cmd_res.get("jobId"))
 
         except Exception as exc:
             logging.exception("Exception in queue worker executing %s", item_id)
@@ -192,9 +228,14 @@ def _worker_loop() -> None:
                 _IS_PAUSED = True
                 save_queue(_QUEUE_ITEMS)
                 _WORKER_THREAD = None
-                return
+                paused_on_error = True
+            else:
+                paused_on_error = False
+                save_queue(_QUEUE_ITEMS)
 
-            save_queue(_QUEUE_ITEMS)
+        if paused_on_error:
+            jobs._notify_power_manager(work_started=False)
+            return
 
 
 def _start_worker_if_needed() -> None:
@@ -208,8 +249,9 @@ def _start_worker_if_needed() -> None:
         if not has_pending:
             return
 
-        _WORKER_THREAD = threading.Thread(target=_worker_loop, name="DeploymentQueueWorker", daemon=True)
-        _WORKER_THREAD.start()
+        # Rule 2: start through jobs._start_in_context; each item then runs in its own workspace.
+        _WORKER_THREAD = jobs._start_in_context(_worker_loop)
+    jobs._notify_power_manager(work_started=True)
 
 
 def get_queue_status() -> dict[str, Any]:
@@ -245,8 +287,13 @@ def add_to_queue(
     clean_build: Optional[bool] = None,
     release_notes: Optional[dict[str, str]] = None,
     stop_on_error: bool = True,
+    confirmed: bool = False,
 ) -> dict[str, Any]:
-    """Validate and enqueue a command or pipeline for sequential execution."""
+    """Validate and enqueue a command or pipeline for sequential execution.
+
+    Queued items later run with confirmed=True, so the PROD store deploy gate
+    is enforced here, when the item is added.
+    """
     _ensure_initialized()
 
     if not app or not SAFE_ID_PATTERN.match(app):
@@ -257,6 +304,12 @@ def add_to_queue(
         resolved = pipelines.resolve_pipeline(app, pipeline_id, requested_flavor=flavor)
         if not resolved.get("success"):
             return resolved
+        if resolved.get("needsConfirmation") and not confirmed:
+            return {
+                "success": False,
+                "error": f"Pipeline '{resolved.get('name', pipeline_id)}' includes a PROD store deploy - resend with confirmed: true once explicitly approved.",
+                "needsConfirmation": True,
+            }
         item_title = title or f"{app} • Pipeline: {resolved.get('name', pipeline_id)}"
         final_cmd = pipeline_id
     else:
@@ -280,8 +333,14 @@ def add_to_queue(
             return {"success": False, "error": f"Command not found for app '{app}' (template: {template_id}, key: {command})"}
 
         final_cmd = target_cmd.get("key", command)
-        runner = target_cmd.get("runner", runner)
+        runner = commands.resolve_runner(target_cmd, runner)
         template_id = target_cmd.get("templateId", template_id)
+        if commands._is_prod_store_deploy(template_id=template_id, flavor=flavor) and not confirmed:
+            return {
+                "success": False,
+                "error": f"This queues a PROD store deploy for '{app}' - resend with confirmed: true once explicitly approved.",
+                "needsConfirmation": True,
+            }
         item_title = title or f"{app} • {target_cmd.get('title') or target_cmd.get('key')}"
 
     item_id = _generate_item_id()
@@ -405,6 +464,7 @@ def pause_queue() -> dict[str, Any]:
     with _QUEUE_LOCK:
         _IS_PAUSED = True
 
+    jobs._notify_power_manager(work_started=False)
     return {"success": True, "isPaused": True, "message": "Queue paused"}
 
 
@@ -445,6 +505,8 @@ def retry_queue_item(item_id: str) -> dict[str, Any]:
 
         if not target:
             return {"success": False, "error": f"Item '{item_id}' not found"}
+        if target.get("status") not in RETRYABLE_STATUSES:
+            return {"success": False, "error": f"Only failed or cancelled items can be retried (item is {target.get('status')})."}
 
         target["status"] = "pending"
         target["error"] = None
