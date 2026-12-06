@@ -149,8 +149,14 @@ export_archive_if_ipa_missing() {
     if [ -n "$(find build/ios/ipa -name '*.ipa' 2>/dev/null | head -n 1)" ]; then
         return 0
     fi
-    local archive
-    archive="$(ls -dt build/ios/archive/*.xcarchive 2>/dev/null | head -n 1)"
+    local archive=""
+    local cand
+    for cand in build/ios/archive/*.xcarchive; do
+        [ -d "$cand" ] || continue
+        if [ -z "$archive" ] || [ "$cand" -nt "$archive" ]; then
+            archive="$cand"
+        fi
+    done
     if [ -z "$archive" ] || [ -z "$export_plist" ] || [ ! -f "$export_plist" ]; then
         echo "Error: flutter build ipa finished but produced no IPA and no archive/export options to export from." >&2
         return 1
@@ -200,6 +206,7 @@ run_xcode_build_and_export() {
 
     # Not named ipa_build_status: the eval below would assign this local instead of
     # the caller's variable, reporting every failed build as exit 0.
+    # shellcheck disable=SC2034
     local build_status=0
     set +e
     local define_file_arg=""
@@ -217,6 +224,7 @@ run_xcode_build_and_export() {
     else
         flutter build ipa --no-tree-shake-icons --flavor "$flutter_flavor" $define_file_arg --export-options-plist="$export_plist" $keychain_defines 2>&1 | tee "$build_log_file"
     fi
+    # shellcheck disable=SC2034
     build_status="${PIPESTATUS[0]}"
     set -e
 

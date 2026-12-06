@@ -352,7 +352,8 @@ class TestQueueStorage(unittest.TestCase):
                 {"id": "1", "status": "pending", "workspace": str(pa)},
                 {"id": "2", "status": "pending", "workspace": str(pb)},
             ], ws_root=pa)
-            read = lambda p: [i["id"] for i in json.loads((p / ".dev-dashboard" / "deployment_queue.json").read_text())]
+            def read(p):
+                return [i["id"] for i in json.loads((p / ".dev-dashboard" / "deployment_queue.json").read_text())]
             self.assertEqual(read(pa), ["1"])
             self.assertEqual(read(pb), ["2"])
 

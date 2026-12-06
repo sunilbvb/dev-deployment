@@ -1,7 +1,7 @@
 import artifacts
 import automation
 import build_size
-import config
+import config as config
 import credentials
 import deploy_queue
 import docs_provider

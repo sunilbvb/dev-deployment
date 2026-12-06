@@ -26,6 +26,7 @@ resolve_json_utils_path() {
     echo "$parent_dir/json_utils.sh"
 }
 JSON_UTILS_PATH="$(resolve_json_utils_path)"
+# shellcheck disable=SC2034
 CHAT_NOTIFY_PATH="$(dirname "$JSON_UTILS_PATH")/chat_notify.sh"
 
 # Source sub-components
@@ -70,13 +71,20 @@ flutterIosFlavor() {
         prod) aliases="prod production live" ;;
         *) aliases="$env_name" ;;
     esac
-    local cand
+    local cand cand_l scheme_file scheme_base scheme_l
     for cand in $env_name $aliases; do
-        if grep -qiE "name = \"?Release-${cand}\"?;" "$pbx" && \
-           ls "$schemes" 2>/dev/null | grep -qix "${cand}\.xcscheme"; then
-            # use the scheme's exact spelling
-            ls "$schemes" | grep -ix "${cand}\.xcscheme" | head -1 | sed 's/\.xcscheme$//'
-            return 0
+        cand_l="$(printf '%s' "$cand" | tr '[:upper:]' '[:lower:]')"
+        if grep -qiE "name = \"?Release-${cand}\"?;" "$pbx"; then
+            for scheme_file in "$schemes"/*.xcscheme; do
+                [ -f "$scheme_file" ] || continue
+                scheme_base="$(basename "$scheme_file" .xcscheme)"
+                scheme_l="$(printf '%s' "$scheme_base" | tr '[:upper:]' '[:lower:]')"
+                if [ "$scheme_l" = "$cand_l" ]; then
+                    # use the scheme's exact spelling
+                    echo "$scheme_base"
+                    return 0
+                fi
+            done
         fi
     done
     echo "$env_name"

@@ -20,8 +20,6 @@ from .build_profiler import (
     get_job_build_profile,
     profile_build_log,
 )
-
-parse_build_profile = profile_build_log
 from .cache_warmer import (
     get_cache_warmer_status,
     start_cache_warmer_daemon,
@@ -45,6 +43,8 @@ from .version_bumper import (
     get_version_info,
     parse_pubspec_version,
 )
+
+parse_build_profile = profile_build_log
 
 __all__ = [
     "adb_manager",

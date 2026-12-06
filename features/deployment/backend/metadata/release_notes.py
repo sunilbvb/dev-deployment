@@ -216,8 +216,8 @@ def resolve_notes_map(app_dir: Path, platform: str, app_id: str = "", version: s
             parsed = json.loads(raw_json)
             if isinstance(parsed, dict):
                 # Typed in the Run panel: kept as is; auto-translate fills languages left empty.
-                return finish({l: (str(t).strip()[:limit], "version") for l, t in parsed.items()
-                               if LOCALE_RE.match(str(l)) and str(t).strip()}, use_changelog=False)
+                return finish({loc: (str(t).strip()[:limit], "version") for loc, t in parsed.items()
+                               if LOCALE_RE.match(str(loc)) and str(t).strip()}, use_changelog=False)
         except ValueError:
             logger.warning("RELEASE_NOTES_JSON is not valid JSON; ignoring it")
     plain = os.environ.get("RELEASE_NOTES", "").strip()

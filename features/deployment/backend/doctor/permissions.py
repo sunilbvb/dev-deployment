@@ -166,8 +166,6 @@ def scan_android_security(app_dir: Path) -> dict[str, Any]:
                         exp = comp.attrib.get(f"{{{ns['android']}}}exported")
                         c_name = comp.attrib.get(f"{{{ns['android']}}}name", "")
                         has_perm = comp.attrib.get(f"{{{ns['android']}}}permission")
-                        # If intent-filter exists and exported is true without permission
-                        has_intent = comp.find("intent-filter") is not None
                         if exp == "true" and not has_perm and not c_name.endswith(".MainActivity"):
                             exported_without_perm.append(f"{comp_tag.capitalize()}: {c_name}")
         except Exception as e:
@@ -199,7 +197,6 @@ def scan_ios_security(app_dir: Path) -> dict[str, Any]:
         plists = list(app_dir.glob("**/Info.plist"))
 
     configured_privacy: list[dict[str, Any]] = []
-    missing_descriptions: list[str] = []
     arbitrary_loads = False
     warnings: list[str] = []
 

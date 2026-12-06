@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -758,7 +759,6 @@ class TestProfileFallback(unittest.TestCase):
             self.assertEqual(self._lookup(root, "GYO_DEV", "secret_file"), "dev.json")
 
     def test_upload_android_unlisted_profile_uses_flavor_package(self):
-        import subprocess
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _flutter_app(root / "apps" / "gyo", "gyo")
@@ -3780,7 +3780,7 @@ class TestReleaseNotesAutofill(unittest.TestCase):
     def test_whole_bullets_fit_the_limit_and_deepl_codes(self):
         self.assertEqual(self.na._fit_lines(["• " + "a" * 30, "• " + "b" * 30], 40), "• " + "a" * 30)
         self.assertEqual(len(self.na._fit_lines(["x" * 600], 500)), 500)
-        self.assertEqual([self.na.deepl_target(l) for l in ("de-DE", "en-GB", "en-US", "pt-PT", "pt-BR", "zh-TW", "no-NO", "fr-FR")],
+        self.assertEqual([self.na.deepl_target(loc) for loc in ("de-DE", "en-GB", "en-US", "pt-PT", "pt-BR", "zh-TW", "no-NO", "fr-FR")],
                          ["DE", "EN-GB", "EN-US", "PT-PT", "PT-BR", "ZH-HANT", "NB", "FR"])
 
     def test_off_by_default_changes_nothing(self):
@@ -3921,7 +3921,6 @@ class TestAndroidPreflightUnderErrexit(unittest.TestCase):
     """The AAB pre-flight helpers must not abort a `set -e` script when grep finds nothing."""
 
     def test_foreground_preflight_survives_errexit_without_permissions(self):
-        import shutil
         import subprocess
         script = Path(__file__).resolve().parent.parent / "features/deployment/scripts/android/android_upload.sh"
         with tempfile.TemporaryDirectory() as tmp:
