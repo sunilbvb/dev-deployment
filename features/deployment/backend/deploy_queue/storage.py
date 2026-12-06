@@ -16,15 +16,14 @@ from typing import Any, Optional
 
 from config import get_workspace_root
 
-GLOBAL_CONFIG_DIR = Path.home() / ".config" / "dev-deployment"
-
-
 def get_global_queue_file() -> Path:
+    # Resolved per call (not at import) so tests that patch Path.home stay out of the real home.
+    config_dir = Path.home() / ".config" / "dev-deployment"
     try:
-        GLOBAL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        config_dir.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    return GLOBAL_CONFIG_DIR / "deployment_queue.json"
+    return config_dir / "deployment_queue.json"
 
 
 def get_queue_file(ws_root: Optional[Path] = None) -> Path:
@@ -86,25 +85,36 @@ def load_queue(ws_root: Optional[Path] = None) -> list[dict[str, Any]]:
     return []
 
 
-def save_queue(items: list[dict[str, Any]], ws_root: Optional[Path] = None) -> None:
-    """Save queue to both user-level central store and workspace-level store."""
-    pruned = prune_queue_items(items)
-    json_bytes = json.dumps(pruned, indent=2, ensure_ascii=False)
+def _write_atomic(target: Path, items: list[dict[str, Any]]) -> None:
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(target)
 
-    # 1. Save global user copy
+
+def save_queue(items: list[dict[str, Any]], ws_root: Optional[Path] = None) -> None:
+    """Save the whole queue to the user-level store, and each project's own items
+    to that project's .dev-dashboard (never another project's items)."""
+    pruned = prune_queue_items(items)
+
     try:
-        g_file = get_global_queue_file()
-        g_tmp = g_file.with_suffix(".tmp")
-        g_tmp.write_text(json_bytes, encoding="utf-8")
-        g_tmp.replace(g_file)
+        _write_atomic(get_global_queue_file(), pruned)
     except Exception:
         logging.exception("Failed to save global queue file")
 
-    # 2. Save workspace copy
+    by_project: dict[str, list[dict[str, Any]]] = {}
     try:
-        ws_file = get_queue_file(ws_root)
-        ws_tmp = ws_file.with_suffix(".tmp")
-        ws_tmp.write_text(json_bytes, encoding="utf-8")
-        ws_tmp.replace(ws_file)
+        # The current project too, so its file drops items that were removed.
+        by_project[str((ws_root or get_workspace_root()).resolve())] = []
     except Exception:
-        logging.exception("Failed to save workspace queue file")
+        pass
+    for it in pruned:
+        if it.get("workspace"):
+            by_project.setdefault(str(it["workspace"]), []).append(it)
+
+    for project, project_items in by_project.items():
+        if not Path(project).is_dir():
+            continue
+        try:
+            _write_atomic(get_queue_file(Path(project)), project_items)
+        except Exception:
+            logging.exception("Failed to save workspace queue file for %s", project)

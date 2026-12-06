@@ -95,6 +95,17 @@ print_ios_root_cause_hints() {
         echo "   wrong Xcode. Check with: xcode-select -p && xcodebuild -version"
     fi
 
+    if grep -qi "There is no XCFramework found at" "$log_file"; then
+        found=1
+        echo ""
+        echo "🎯 ROOT CAUSE DETECTED: Swift Package cache is missing a binary framework"
+        echo "   Xcode's package cache (build/ios/SourcePackages) still lists an XCFramework"
+        echo "   that is no longer on disk - usually because a build was stopped while build/"
+        echo "   was being deleted - and Xcode does not download it again on its own."
+        echo "   👉 Fix: in the app folder run: rm -rf build/ios/SourcePackages"
+        echo "   then build again (the next build also removes a cache like this by itself)."
+    fi
+
     if grep -qi 'No signing certificate "iOS Distribution"\|No signing certificate "Apple Distribution"\|exportArchive No Accounts' "$log_file"; then
         found=1
         echo ""

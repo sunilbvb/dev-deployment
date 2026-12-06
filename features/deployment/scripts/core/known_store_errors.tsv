@@ -1,4 +1,5 @@
-# Known store-upload errors. Columns (TAB separated):  class <TAB> pattern (ERE, case-insensitive) <TAB> hint
+# Known store-upload errors. Columns (TAB separated):  class <TAB> pattern (ERE, case-insensitive) <TAB> hint [<TAB> detail function]
+#   detail function (optional) - shell function that prints exact Why/Fix lines from live data; the hint is the fallback
 #   duplicate - the build/version already reached the store; treated as success
 #   permanent - retrying cannot fix it; fail at once and print the hint
 # Add a line here to teach the tool a new error - no code change needed.
@@ -12,3 +13,4 @@ permanent	You must let us know whether your app uses	Open Play Console > App con
 permanent	previously approved version|\(90062\)	This marketing version (CFBundleShortVersionString) is already approved in App Store Connect. Bump the x.y.z part of 'version:' in pubspec.yaml (e.g. 1.0.6 -> 1.0.7), then re-run.
 permanent	Unicode Normalization not appropriate for ASCII-8BIT	Terminal locale is not UTF-8. Run with LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8.
 permanent	APK has the wrong package name	The uploaded build was made for a different flavor/package than the Play app. Rebuild the right flavor, or upload to the matching package.
+permanent	does not allow any existing users to upgrade	The new build's version code is not higher than one already on Google Play, so users could not update to it. Raise the number after "+" in pubspec.yaml version (e.g. 1.2.0+41 -> 1.2.0+42) above the highest version code in Play Console (all tracks), rebuild, and upload again.	explainPlayVersionCodeConflict

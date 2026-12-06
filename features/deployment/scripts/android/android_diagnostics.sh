@@ -31,8 +31,8 @@ print_play_store_upload_failed_error() {
     echo "================================================================================"
     echo "❌ GOOGLE PLAY STORE UPLOAD FAILED!"
     echo "================================================================================"
-    echo "Please check the logs above for the specific error."
-    echo "If this is a permissions issue, verify your Google Play Service Account JSON."
+    echo "See the 🛑 / Fix lines above for the cause, or the Google Api Error in the log."
+    echo "Only if the error mentions permission or 403: check the Play service-account JSON."
     echo "================================================================================"
 }
 

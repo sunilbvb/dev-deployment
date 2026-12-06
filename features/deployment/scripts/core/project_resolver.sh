@@ -177,11 +177,13 @@ PY
 }
 
 #------------------------------------------------------------------------------
-# resolveReleaseNotes - release notes per language for a build, as JSON
-# ({"en-US": "...", "de-DE": "..."}; "{}" when there are none).
+# resolveReleaseNotes - release notes per language for a build, as JSON on the
+# first line ({"en-US": "...", "de-DE": "..."}; "{}" when there are none),
+# then one log line per language that auto-fill took from the changelog or DeepL.
 # USAGE: resolveReleaseNotes <app_id> <android|ios>
 # Order: $RELEASE_NOTES_JSON (dashboard / API), $RELEASE_NOTES (plain text,
-# first app language), then the app's fastlane metadata files.
+# first app language), then the app's fastlane metadata files; with auto-fill
+# on, the changelog section and DeepL translations fill the gaps.
 #------------------------------------------------------------------------------
 resolveReleaseNotes() {
     local backend_dir out
@@ -192,7 +194,11 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from metadata import release_notes
-print(json.dumps(release_notes.resolve_notes_map(Path(sys.argv[2]), sys.argv[3], app_id=sys.argv[4]), ensure_ascii=False))
+report = []
+notes = release_notes.resolve_notes_map(Path(sys.argv[2]), sys.argv[3], app_id=sys.argv[4], report=report)
+print(json.dumps(notes, ensure_ascii=False))
+for line in report:
+    print(line)
 PY
 )"
     echo "${out:-{\}}"
@@ -204,8 +210,13 @@ PY
 # USAGE: exportReleaseNotes <app_id> <android|ios>
 #------------------------------------------------------------------------------
 exportReleaseNotes() {
-    local notes_json
-    notes_json="$(resolveReleaseNotes "$1" "$2")"
+    local out notes_json
+    out="$(resolveReleaseNotes "$1" "$2")"
+    notes_json="${out%%$'\n'*}"
+    # Lines after the JSON say which languages came from the changelog / DeepL.
+    if [ "$out" != "$notes_json" ]; then
+        printf '%s\n' "${out#*$'\n'}"
+    fi
     if [ "$notes_json" = "{}" ]; then
         echo "ℹ️  No release notes for $1 ($2); uploading without them (add them in the dashboard to include them)."
     else

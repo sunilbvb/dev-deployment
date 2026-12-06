@@ -2,7 +2,7 @@
 
 - **Status:** Mostly built — real-store verification and the follow-ups in §6 are pending
 - **Owner:** open — anyone can take a follow-up
-- **Related:** `backend/metadata/release_notes.py`, `backend/metadata/notes_updater.py`, `fastlane/Fastfile`, `frontend/modules/dashboard/app_release_notes.js`, [CHANGELOG.md](../../CHANGELOG.md)
+- **Related:** `backend/metadata/release_notes.py`, `backend/metadata/notes_autofill.py`, `backend/metadata/notes_updater.py`, `fastlane/Fastfile`, `frontend/modules/dashboard/app_release_notes.js`, [CHANGELOG.md](../../CHANGELOG.md)
 
 ---
 
@@ -25,12 +25,17 @@ Every deployment used to go out without "What's new" (Google Play) / "What to Te
 | 9 | History keeps `platform`, `buildNumber`, `version`, `releaseNotes` per run; a success saves the run's notes as that build's files | `backend/jobs.py` |
 | 10 | History "Release notes" button: view / add / edit per language; **iOS** can "Save & publish" to the TestFlight build; **Android** is save-only | `app_release_notes.js`, `notes_updater.py`, `update_testflight_notes` lane |
 | 11 | Store limits enforced (Play 500, App Store 4000) in the UI counter and on save/send | `store_metadata.METADATA_LIMITS` |
+| 12 | **Auto-fill (opt-in per app):** source language from this version's `CHANGELOG.md` section (user-facing bullets only, whole bullets cut to the limit); other languages translated with DeepL; Run panel shows each language's origin, previews translations, and leaves empty languages to be translated at upload (so pipelines and the queue get them); one job-log line per language | `metadata/notes_autofill.py`, `release_notes.resolve_notes_map` / `get_release_notes` / `translate_notes`, `credentials.set_translation_key`, `app_release_notes.js` (*Auto-fill*) |
 
 Decisions taken with the owner:
 
 - Notes are **optional** (an earlier "fail without notes" gate was removed).
 - Android uploads stay `release_status:completed`; **no draft mode**.
 - No extra confirmation when clicking Run because of notes.
+- Auto-translate uses **DeepL** (best English→German quality, free tier, plain REST, so `urllib` is enough). The key is per user (credential store or `DEEPL_API_KEY`), never in the project or an API response. Translations are cached in `~/.config/dev-deployment/translation_cache.json`.
+- **The most specific text wins:** a language's own per-build file → a translation of this build's (or the changelog's) source text → the language's own default file → a translation of the source default. So a stale German default never ships next to fresh English notes.
+- Auto-fill applies to the **next build** only (Run panel, uploads); History shows what a finished build has, untouched.
+- Text typed in the Run panel is kept; with auto-translate on, languages left empty are translated at upload. To skip a language, remove it from the app's languages.
 
 ## 3. How a run flows
 
@@ -40,6 +45,8 @@ Run panel notes ──► /execute {releaseNotes} ──► job env RELEASE_NOTE
                                        exportReleaseNotes (resolves per-language JSON, never fails)
                                                       │
                           fastlane: Play release_notes{locale} / TestFlight localized_build_info
+                                                      │
+   (auto-fill on: changelog section → source language; DeepL → languages still empty; one log line each)
                                                       │
                           job success ─► history entry (platform, buildNumber, releaseNotes)
                                        └► saved as per-build files
@@ -66,7 +73,7 @@ Ordered by value.
 4. **App Store "What's New"** (store version, not TestFlight) — optional extra publish target.
 5. **Per-flavor notes and identifiers** (bundle id / package already resolve per flavor; the notes themselves are per app).
 6. **Build number for non-Flutter stacks.** History reads the build from `pubspec.yaml`; other stacks need the build number typed in the dialog. Add a stack-aware reader (Gradle `versionCode`, Xcode `CURRENT_PROJECT_VERSION`).
-7. **Generate notes into the editor** from conventional commits (the release tool already builds them) and an optional translate step, so German is not typed by hand.
+7. ~~**Generate notes into the editor** from conventional commits and an optional translate step, so German is not typed by hand.~~ **Done** (§2 row 12). Follow-ups: real DeepL call on a real key once; other providers (the provider code is one function, `_deepl_call`); save upload-time translations as that build's files so History shows them.
 8. **Tech debt:** `store_metadata.get_store_metadata` / `save_store_metadata` / `get_version_info` build `workspace/apps/<id>` instead of `_resolve_app_dir` — breaks the "generic only" rule for non-`apps/` layouts. `release_notes.py` already uses the resolver.
 9. **Automated UI test** for the Run panel and History dialog (none exists in the repo).
 10. Silent truncation at the store limit during upload (the UI counter turns red; the upload cuts to the limit).
@@ -76,10 +83,11 @@ Ordered by value.
 - Request values never become command text. The iOS update lane is fixed; values travel as environment variables only, after regex validation (bundle id, build number, locale, version token).
 - Version tokens are checked (`^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$`, no `..`) before touching a file name.
 - Apple key / Play service account come from `credentials.job_env`; nothing secret is returned by the API.
+- Auto-translate sends only release-note text to `api(-free).deepl.com` over HTTPS. The DeepL key comes from the per-user credential store or `DEEPL_API_KEY`; the API returns only `configured` / `source` / `plan`, and error messages never contain the key. The changelog path must be a `.md`/`.txt` path inside the app or project folder (no `..`, no absolute paths).
 
 ## 8. Testing
 
-`tests/test_deployment.py`: `TestReleaseNotesForUploads`, `TestPerVersionReleaseNotes`, `TestUpdateTestflightNotes`, `TestMultiLocaleReleaseNotes`. Mocked: the fastlane subprocess and the credentials store. Never uploads to a store.
+`tests/test_deployment.py`: `TestReleaseNotesForUploads`, `TestPerVersionReleaseNotes`, `TestUpdateTestflightNotes`, `TestMultiLocaleReleaseNotes`, `TestReleaseNotesAutofill`. Mocked: the fastlane subprocess, the credentials store and DeepL (`urllib.request.urlopen`). Never uploads to a store or calls DeepL.
 
 ## 9. Open questions
 

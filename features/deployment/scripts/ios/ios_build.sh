@@ -113,6 +113,33 @@ EOF
 }
 
 #------------------------------------------------------------------------------
+# repair_spm_artifact_cache - build/ios/SourcePackages (Xcode's SPM cache) is kept
+# between builds on purpose, but Xcode trusts its workspace-state.json blindly:
+# when a binary artifact listed there was deleted (e.g. a stopped job cut a
+# `rm -rf build/` short) it is never downloaded again and archiving fails with
+# "There is no XCFramework found at ...". Drop the cache in that case so Xcode
+# resolves the packages again. Must run inside the app directory.
+#------------------------------------------------------------------------------
+repair_spm_artifact_cache() {
+    local cache_dir="build/ios/SourcePackages"
+    local state_file="$cache_dir/workspace-state.json"
+    [ -f "$state_file" ] || return 0
+    local artifact missing=""
+    while IFS= read -r artifact; do
+        case "$artifact" in
+            *.xcframework) [ -f "$artifact/Info.plist" ] || missing="$artifact" ;;
+            *.artifactbundle) [ -d "$artifact" ] || missing="$artifact" ;;
+        esac
+        [ -z "$missing" ] || break
+    done < <(grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$state_file" | sed -e 's/^.*:[[:space:]]*"//' -e 's/"$//' -e 's#\\/#/#g')
+    [ -n "$missing" ] || return 0
+    echo "⚠️  Swift Package cache is broken: $missing is listed in $state_file but missing on disk."
+    echo "Removing $cache_dir so Xcode downloads the Swift packages again: rm -rf $cache_dir"
+    chmod -R u+w "$cache_dir" 2>/dev/null || true
+    rm -rf "$cache_dir"
+}
+
+#------------------------------------------------------------------------------
 # export_archive_if_ipa_missing - fallback when `flutter build ipa` exits 0 but
 # leaves no IPA in build/ios/ipa. Runs xcodebuild -exportArchive on the newest
 # archive. Must run inside the app directory. Returns non-zero on failure.
@@ -171,7 +198,9 @@ run_xcode_build_and_export() {
         keychain_defines="$(bash "$secrets_script" "$env_name")"
     fi
 
-    local ipa_build_status=0
+    # Not named ipa_build_status: the eval below would assign this local instead of
+    # the caller's variable, reporting every failed build as exit 0.
+    local build_status=0
     set +e
     local define_file_arg=""
     if [ -n "$secret_file" ] && [ -f "env/$secret_file" ]; then
@@ -188,10 +217,10 @@ run_xcode_build_and_export() {
     else
         flutter build ipa --no-tree-shake-icons --flavor "$flutter_flavor" $define_file_arg --export-options-plist="$export_plist" $keychain_defines 2>&1 | tee "$build_log_file"
     fi
-    ipa_build_status="${PIPESTATUS[0]}"
+    build_status="${PIPESTATUS[0]}"
     set -e
 
-    eval "$result_var=\$ipa_build_status"
+    eval "$result_var=\$build_status"
     if [ -n "$log_file_var" ]; then
         eval "$log_file_var=\$build_log_file"
     else
@@ -318,6 +347,8 @@ buildIPARaw() {
         chmod -R 777 build/ios/archive build/ios/ipa 2>/dev/null || true
         rm -rf build/ios/archive build/ios/ipa .dart_tool ios/Flutter/Generated.xcconfig ios/Flutter/flutter_export_environment.sh
     fi
+    # The SPM cache is kept above, so make sure it is not half-deleted.
+    repair_spm_artifact_cache
     print_running_flutter_pub_get
     flutter pub get
     # Force TRACK_WIDGET_CREATION=false to prevent debug instrumentation in release builds

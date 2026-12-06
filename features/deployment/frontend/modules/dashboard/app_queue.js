@@ -325,12 +325,17 @@
 
         try {
             const url = typeof api === 'function' ? api('/api/deployment/queue/add') : '/api/deployment/queue/add';
-            const res = await fetch(url, {
+            const post = async (body) => (await fetch(url, {
                 method: 'POST',
                 headers: getAuthHeaders(),
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
+                body: JSON.stringify(body)
+            })).json();
+            let data = await post(payload);
+            // Queued items run unattended, so the server asks for PROD store deploy approval up front.
+            if (!data.success && data.needsConfirmation) {
+                if (!window.confirm(`${data.error}\n\nQueue this PROD store deploy?`)) return;
+                data = await post({ ...payload, confirmed: true });
+            }
             if (data.success) {
                 if (typeof showToast === 'function') {
                     showToast(`Queued build for ${state.selectedApp}`);

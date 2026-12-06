@@ -17,14 +17,14 @@ _retryUpload() {
     local max_attempts=3
     local attempt=1
 
-    # Known errors live in known_store_errors.tsv (class, pattern, hint).
-    local -a err_class=() err_pattern=() err_hint=()
+    # Known errors live in known_store_errors.tsv (class, pattern, hint[, detail function]).
+    local -a err_class=() err_pattern=() err_hint=() err_detail=()
     local errors_file="${KNOWN_STORE_ERRORS_FILE:-$(dirname "${BASH_SOURCE[0]}")/known_store_errors.tsv}"
-    local _c _p _h
+    local _c _p _h _f
     if [ -f "$errors_file" ]; then
-        while IFS=$'\t' read -r _c _p _h || [ -n "$_c" ]; do
+        while IFS=$'\t' read -r _c _p _h _f || [ -n "$_c" ]; do
             case "$_c" in ""|\#*) continue ;; esac
-            err_class+=("$_c"); err_pattern+=("$_p"); err_hint+=("$_h")
+            err_class+=("$_c"); err_pattern+=("$_p"); err_hint+=("$_h"); err_detail+=("${_f:-}")
         done < "$errors_file"
     fi
 
@@ -61,7 +61,7 @@ _retryUpload() {
                 sleep 2
                 [ -n "$pgid" ] && kill -KILL -- "-$pgid" 2>/dev/null
             fi
-        ) &
+        ) 2>/dev/null &  # silence "Terminated: 15 sleep" when the watchdog is cancelled
         local watchdog_pid=$!
 
         wait "$pipe_pid" 2>/dev/null
@@ -91,7 +91,15 @@ _retryUpload() {
                 rm -f "$log_file"
                 return 0
             fi
-            echo "🛑 $description: retrying cannot fix this error."
+            echo ""
+            echo "🛑 $description failed - retrying will not help, so it was stopped."
+            # a detail function (4th column) may print exact Why/Fix lines from live data
+            local detail_fn="${err_detail[$i]}"
+            if [ -n "$detail_fn" ] && declare -F "$detail_fn" >/dev/null && "$detail_fn" "$log_file"; then
+                rm -f "$log_file"
+                return 1
+            fi
+            echo "   Why: $(grep -oiE -m1 "${err_pattern[$i]}" "$log_file")"
             echo "   Fix: ${err_hint[$i]}"
             rm -f "$log_file"
             return 1
