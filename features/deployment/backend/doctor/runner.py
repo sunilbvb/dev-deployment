@@ -66,8 +66,10 @@ def diagnose_app(app_id: Optional[str] = None, flavor: str = "prod", ws_root: Op
 
     all_checks: list[dict[str, Any]] = []
 
+    stack = _app_stack(app_id) if app_id else ""
+
     # 1. Base Toolchain
-    all_checks.extend(_check_toolchain(ws_root))
+    all_checks.extend(_check_toolchain(ws_root, include_flutter=stack in ("", "flutter")))
 
     app_dir = ws_root
     app_cfg = {}
@@ -78,8 +80,6 @@ def diagnose_app(app_id: Optional[str] = None, flavor: str = "prod", ws_root: Op
             app_cfg = deploy_cfg.get("apps", {}).get(app_id, {})
         except Exception:
             app_dir = ws_root / app_id
-
-        stack = _app_stack(app_id)
 
         # 2. App Project & Dependencies (pubspec checks only for Flutter or unknown stacks)
         all_checks.extend(_check_app_project(app_id, app_dir, flutter=stack in ("", "flutter")))

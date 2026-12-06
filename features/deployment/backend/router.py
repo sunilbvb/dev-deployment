@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import artifacts
 import automation
 import build_size
