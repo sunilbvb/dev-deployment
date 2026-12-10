@@ -1,11 +1,33 @@
 # Dev Deployment Console 🚀
 
-A lightweight, self-hosted web console to build, sign, inspect, upload and release mobile apps — Flutter first, with React Native, native Android/iOS, and web projects supported — without typing terminal commands.
+<div align="center">
+
+**A lightweight, self-hosted web console to build, sign, inspect, upload and release mobile apps — Flutter first, with React Native, native Android/iOS, and web projects supported — without typing terminal commands.**
+
+[![GitHub Stars](https://img.shields.io/github/stars/sunilbvb/dev-deployment?style=social)](https://github.com/sunilbvb/dev-deployment)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Zero External Dependencies](https://img.shields.io/badge/dependencies-zero%20pip-success.svg)](#)
+[![App Doctor Pre-Flight](https://img.shields.io/badge/App%20Doctor-12%20Checks%20Passed-10b981.svg)](#-pre-flight-diagnostics-app-doctor)
+
+<br/>
+
+<a href="https://github.com/sunilbvb/dev-deployment">
+  <img src="docs/assets/demo.gif" alt="Dev Deployment Console Animated Demo" width="860">
+</a>
+
+<p align="center">
+  <sub>⭐ If Dev Deployment Console saves your team time, <b><a href="https://github.com/sunilbvb/dev-deployment">please star this repository on GitHub</a></b> — it helps other developers discover the tool!</sub>
+</p>
+
+</div>
+
+---
 
 Open `http://localhost:18112`, pick a project tab, select an app, choose an environment, run pre-flight diagnostics, click a build command, and watch real-time streamed logs.
 
 > **Backend:** `features/deployment/backend/` — Pure Python standard library (no pip dependencies)  
-> **Frontend:** `features/deployment/frontend/` — Vanilla JS powered by the [`developer-dashboard-ui`](frontend/developer-dashboard-ui/README.md) design system  
+> **Frontend:** `features/deployment/web/` — React 19 + Meta **Astryx** (`@astryxdesign/core` + StyleX), with legacy vanilla JS fallback at `/legacy/` (`features/deployment/frontend/`)  
 > **Build/Release Scripts:** `features/deployment/scripts/` — Bash + Dart Conventional Commit release engine  
 > **Default Port:** `18112` (`DEPLOYMENT_PORT`)
 
@@ -28,14 +50,16 @@ Open `http://localhost:18112`, pick a project tab, select an app, choose an envi
 13. [Wireless ADB Multi-Device Push (Instant Test Desk Sync)](#-wireless-adb-multi-device-push-instant-test-desk-sync)
 14. [Build Time Profiler & Compilation Bottleneck Heatmap](#-build-time-profiler--compilation-bottleneck-heatmap)
 15. [Smart Silent Cache Warmer (Zero Cold-Start Lag)](#-smart-silent-cache-warmer-zero-cold-start-lag)
-16. [Saved Pipelines (Chained Workflows)](#-saved-pipelines-chained-workflows)
-17. [Releases: Conventional Commits, Changelog & Git Tags](#️-releases-conventional-commits-changelog--git-tags)
-18. [Outgoing Webhooks, CI/CD Ingestion & ChatOps](#-outgoing-webhooks-cicd-ingestion--chatops)
-19. [Design System: developer-dashboard-ui](#-design-system-developer-dashboard-ui)
-20. [Safety & Security Hardening](#️-safety--security-hardening)
-21. [Configuration & Data Files](#-configuration--data-files)
-22. [Environment Variables](#-environment-variables)
-23. [Contributing & Documentation Index](#-contributing--documentation-index)
+16. [Deployment & Build Queue (Sequential Multi-App Runner)](#-deployment--build-queue-sequential-multi-app-runner)
+17. [Saved Pipelines (Chained Workflows)](#-saved-pipelines-chained-workflows)
+18. [Releases: Conventional Commits, Changelog & Git Tags](#️-releases-conventional-commits-changelog--git-tags)
+19. [AI Assistants (MCP Server)](#-ai-assistants-mcp-server)
+20. [Outgoing Webhooks, CI/CD Ingestion & ChatOps](#-outgoing-webhooks-cicd-ingestion--chatops)
+21. [Design System: developer-dashboard-ui](#-design-system-developer-dashboard-ui)
+22. [Safety & Security Hardening](#️-safety--security-hardening)
+23. [Configuration & Data Files](#-configuration--data-files)
+24. [Environment Variables](#-environment-variables)
+25. [Contributing & Documentation Index](#-contributing--documentation-index)
 
 ---
 
@@ -46,7 +70,7 @@ Open `http://localhost:18112`, pick a project tab, select an app, choose an envi
 - **Interactive Offline Demo Mode:** Explore, test simulated builds, diagnostics, and size diffs without running the backend server.
 - **Pre-flight "App Doctor":** 12+ diagnostic checks (Flutter SDK, Android SDK, CocoaPods, keystores, provisioning profiles, Git cleanliness, Firebase configs) catching issues before long builds.
 - **Pre-Release Deep Link & Universal Link Validator:** Live `assetlinks.json` & `apple-app-site-association` verification, intent-filter inspection, and universal domain health audits.
-- **Optional multi-language release notes:** shipped with every Play / TestFlight upload (never blocks a build), added inline in the Run panel, reused from the last build, and fixed later from History (iOS can publish to the TestFlight build). See [Release notes](#-release-notes).
+- **Optional multi-language release notes:** shipped with every Play / TestFlight upload (never blocks a build), added inline in the Run panel, reused from the last build, and fixed later from History (iOS can publish to the TestFlight build). Opt-in auto-fill takes the source language from `CHANGELOG.md` and translates the others with DeepL. See [Release notes](#-release-notes).
 - **Store Metadata & Localized Release Notes Previewer:** Fastlane metadata manager with character limit checks and live Google Play & App Store update card mockups.
 - **Crash Symbol Vault (dSYM & ProGuard Mappings):** Discovers ProGuard/R8 `mapping.txt` and Apple `.dSYM` archives with SHA-256 integrity digests and 1-click in-memory ZIP export.
 - **Git Auto-Changelog & Semantic Version Bumper:** 1-click semantic version bump (+1 Patch, Minor, Major, Build) preserving `pubspec.yaml` comments and grouped changelog preview.
@@ -56,8 +80,10 @@ Open `http://localhost:18112`, pick a project tab, select an app, choose an envi
 - **Instant iOS OTA QR Install:** Serve native Apple `itms-services://?action=download-manifest` and `manifest.plist` over HTTPS to install development/ad-hoc IPAs on iPhones via QR code in 10s (bypassing the 25-minute TestFlight processing delay).
 - **Wireless ADB 1-Click Multi-Device Push:** Detects local USB, Wi-Fi, and emulator Android devices via `adb devices -l` and pushes built APKs to all QA desk phones in parallel.
 - **Two-Way ChatOps Bot:** Handles incoming Slack/Discord/WhatsApp triggers and replies directly in the thread with generated QR code images, OTA install links, and download buttons.
+- **Deployment & Build Queue (Sequential Multi-App Runner):** Queue multiple builds across different apps and pipelines back-to-back. Executes sequentially via FIFO worker to prevent machine freezing and RAM exhaustion. Supports pause/resume, reordering, stop-on-error, and instant re-try.
 - **Build Time Profiler & Compilation Bottleneck Heatmap:** Parses Gradle and Xcode compile timings to display a visual breakdown bar (Dependencies, Compilation, Assets, Linking, Packaging, Signing) and flags compile bottlenecks (`>= 30%`).
 - **Smart Silent Cache Warmer:** Low-priority background daemon watching Git branch switches and dependency lockfile changes, running silent `flutter pub get` to eliminate cold-start build lag.
+- **System Keep Awake Toggle (Auto-Off):** Header toggle (`Keep Awake`) prevents OS idle sleep during long builds, pipelines, and queues (`caffeinate` on macOS, `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows) and automatically turns off once all active builds finish so your machine can sleep normally.
 - **Local APK Wireless QR Code:** Instantly host completed APKs over local HTTP and scan a QR code from any physical device on the local Wi-Fi to install without USB cables.
 - **Visual Pipeline Builder UI:** Drag-and-drop workflow builder with category filtering, custom shell steps, and live step execution tracking.
 - **Universal Multi-Destination Webhooks & CI/CD Ingestion:** Broadcast build notifications across Slack, Discord, Microsoft Teams, Google Chat, WhatsApp (Cloud API/Twilio), and custom templated JSON. Ingest incoming webhooks from GitHub Actions, GitLab CI, Slack slash commands, and cURL.
@@ -186,6 +212,7 @@ Click **App Doctor** to evaluate your environment before starting a build:
 - **Signing Assets:** Apple `.p8` key syntax, keystore validity, and provisioning profile expiry.
 - **Cross-Platform Consistency:** Confirms Android and iOS Firebase project IDs match.
 - **Repository State:** Flags uncommitted changes on release branches.
+- **Stack-aware:** apps detected as `generic` or `node` skip the Android, iOS and store-credential checks (a folder that merely contains `android/` or `ios/` is not treated as a mobile app); React Native and native apps skip the `pubspec.yaml` checks.
 
 ---
 
@@ -214,7 +241,8 @@ Upon completion of any AAB or APK build:
 3. View the generated command in the **Ready to Execute** box.
 4. Click **Run**. Output streams live into the terminal.
 5. **Safety Confirmation:** Production store uploads require explicit confirmation before running.
-6. **Stop Job:** Click **Stop** to immediately terminate the process tree (`SIGTERM` → `SIGKILL`) and release the lock.
+6. **Keep System Awake:** Click **Keep Awake: Off** in the top header before or during a build/queue to prevent idle system sleep; it automatically toggles back off as soon as all active builds, pipelines, and queued jobs complete.
+7. **Stop Job:** Click **Stop** to immediately terminate the process tree (`SIGTERM` → `SIGKILL`) and release the lock.
 
 ---
 
@@ -261,6 +289,18 @@ Never suffer from cold-start dependency lag when switching Git branches:
 
 ---
 
+## 📋 Deployment & Build Queue (Sequential Multi-App Runner)
+
+Eliminate the need to babysit the console when compiling multiple apps across a monorepo:
+1. **Multi-App Queueing:** Select App 1 (`prod apk`) and click **Add to Queue**, then select App 2 (`staging aab`) and click **Add to Queue**, then select App 3 (`ios testflight`).
+2. **Sequential FIFO Execution:** Runs in a dedicated background worker thread executing tasks one after another. Because heavy compilation tools (Gradle, Xcode, `dart compile`) max out CPU and RAM, running them sequentially prevents workstation freezing and out-of-memory errors.
+3. **Queue Controls & Reordering:** Open the **Queue** modal to view active building items with live elapsed timers, reorder upcoming pending builds with `↑` and `↓` buttons, pause/resume the queue, or stop active jobs.
+4. **Resilience & Safety:** Built with configurable **Stop queue on failure** protection (prevents cascading failures). Failed items can be re-enqueued with a single click on **Retry**.
+5. **PROD approval up front:** queued items run unattended, so adding a PROD store deploy (or a pipeline containing one) asks for confirmation when you click **Add to Queue**.
+6. **Restart-safe:** the queue is saved to `~/.config/dev-deployment/deployment_queue.json` (each project's own items also go to its `.dev-dashboard/`). After a console restart, leftover pending items wait until you click **Resume**. An upload with auto-release counts as done when its release action finishes, and a queued **GitHub Actions** build stays on GitHub Actions.
+
+---
+
 ## ⛓️ Visual Pipeline Builder & Saved Workflows
 
 Automate complex multi-stage release workflows directly from the visual dashboard:
@@ -286,6 +326,11 @@ Powered by `release_changelog_tagger.dart`:
 Notes are **optional** — a build or upload never fails because they are missing.
 
 - **Add them when you run.** Selecting an upload command shows a collapsible *Release notes* box under the command. It is autofilled (this build's notes, else the shared default, else the last build's), so you can edit it, clear it, or press *Use last build's notes*. Clicking **Run** starts immediately — notes never add a confirmation.
+- **Fill them in automatically (opt-in per app).** Open *Auto-fill* in the Release notes box once:
+  - **From the changelog:** the source language (e.g. `en-US`) is taken from this version's section of `CHANGELOG.md` (the release tool writes it from conventional commits). Only user-facing bullets are kept (features, fixes); refactors, tooling, dependency updates, breaking API notes, commit hashes, scopes and ticket ids are dropped, and whole bullets are cut to the store limit.
+  - **Translate with DeepL:** the other languages (e.g. `de-DE`) are translated from the source language. Paste a DeepL API key there (Free keys end in `:fx`) or set `DEEPL_API_KEY`; it is stored in `~/.config/dev-deployment/credentials.json`, never in the project, and never returned by the API. Translations are cached, so the same text is translated once.
+  - The box shows where each language came from (*From CHANGELOG.md [1.2.3]*, *Translated (DeepL from en-US) — check before running*). **Translate from en-US** previews translations; a language left empty is translated at upload, so pipelines and the queue get it too. The job log prints one line per auto-filled language.
+  - The most specific text wins: a language's own per-build file, then a translation of this build's (or the changelog's) source text, then the language's own default file. A failed translation never fails the upload; that language goes without notes (or keeps its own default).
 - **Languages are per app.** Use the language chips (e.g. `en-US`, `de-DE`) to add or remove languages, or **Languages from store** to read what the Play / App Store listing already supports. Each language has its own text and character counter (Play 500, App Store 4000).
 - **Other ways in.** Set `RELEASE_NOTES_JSON='{"en-US":"…","de-DE":"…"}'`, or `RELEASE_NOTES` (plain text, first language), or keep files in the fastlane metadata (`changelogs/<build>.txt` / `default.txt` on Android, `release_notes_<build>.txt` / `release_notes.txt` on iOS). Priority: Run panel → `RELEASE_NOTES_JSON` → `RELEASE_NOTES` → per-build file → default file.
 - **Fix them later.** In **History**, press **Release notes** on an upload: you see the notes (or add them), edit per language and **Save**. On iOS, **Save & publish to TestFlight** pushes them to that build.
@@ -293,6 +338,24 @@ Notes are **optional** — a build or upload never fails because they are missin
 - **TestFlight timing.** Uploads that carry notes wait for Apple to finish processing so the notes attach, which makes them slower.
 
 Status and the pending list: [docs/proposals/0003-release-notes.md](docs/proposals/0003-release-notes.md).
+
+---
+
+## 🤖 AI Assistants (MCP Server)
+
+`features/mcp/` is an MCP server (Dart, stdio) so Claude Code, Claude Desktop and other MCP clients can drive the console in plain English: check readiness, build, upload, watch jobs, manage the queue and pipelines, bump versions and edit release notes.
+
+```bash
+cd features/mcp && dart pub get
+claude mcp add dev-deployment -- dart run "$PWD/bin/server.dart"
+```
+
+- **33 fixed tools**, e.g. `doctor`, `list_commands`, `run_command`, `wait_job` (waits with progress), `queue_add`, `pipeline_run`, `version_bump`, `release_notes_save`. Tools send ids only, never command text.
+- **PROD store deploys** need approval: when the client supports it, the server shows the user an approve/decline dialog; otherwise the model may set `confirmed: true` only after the user said yes in chat.
+- **Resources:** full job logs (`deployment://jobs/{jobId}/log`), doctor reports and console docs. **Prompts:** `preflight_check`, `release_app`, `deployment_status`.
+- Keys, credential uploads, webhooks and server controls are not exposed.
+
+Details: [docs/proposals/0004-mcp-server.md](docs/proposals/0004-mcp-server.md).
 
 ---
 
@@ -322,12 +385,13 @@ Trigger builds or multi-step pipelines via HTTP POST to `/api/deployment/webhook
 
 ---
 
-## 🎨 Design System: developer-dashboard-ui
+## 🎨 Design System: Meta Astryx (`@astryxdesign/core`)
 
-All dashboard styling originates from **`developer-dashboard-ui`** (`frontend/developer-dashboard-ui/`):
-- Single source of truth CSS component library with 30 modular widgets.
-- Zero external CSS dependencies.
-- Rebundle at any time via `python3 frontend/developer-dashboard-ui/bundle.py`.
+The primary web console (`features/deployment/web/`) is built on **React 19 + Meta Astryx** (`@astryxdesign/core`, `@astryxdesign/theme-neutral`, and StyleX, MIT licensed):
+- Unified dark/light theme support (`<Theme theme={neutralTheme}>`), `AppShell` navigation, accessible dialogs, segmented controls, cards, and inline release-notes & pipeline editors.
+- Pre-built static assets live in `features/deployment/web/dist/` so `./start.sh` requires **no Node.js at runtime**.
+- To rebuild the frontend after edits: `npm run build --prefix features/deployment/web`.
+- The previous vanilla JS UI remains available at `http://localhost:18112/legacy/`.
 
 ---
 
@@ -367,6 +431,7 @@ All dashboard styling originates from **`developer-dashboard-ui`** (`frontend/de
 | `GOOGLE_CHAT_WEBHOOK_URL` | None | Webhook URL for Google Chat notifications |
 | `RELEASE_NOTES_JSON` | None | Release notes per language for an upload, e.g. `{"en-US":"…","de-DE":"…"}` (the Run panel sets it per job) |
 | `RELEASE_NOTES` | None | Plain-text release notes for the app's first language |
+| `DEEPL_API_KEY` | None | DeepL key for release-notes auto-translate when none is saved in the console (*Release notes ▸ Auto-fill*) |
 
 ---
 

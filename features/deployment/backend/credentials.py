@@ -7,6 +7,7 @@ directories (0600) and the per-workspace mapping lives in
 import base64
 import hashlib
 import json
+import os
 import plistlib
 import re
 import stat
@@ -418,6 +419,43 @@ def remove_credential(kind: str, app_id: str = "") -> dict[str, Any]:
         scope.pop(f, None)
     _save_store(store)
     return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Translation key (DeepL) — per user, not per project; never returned by the API
+# ---------------------------------------------------------------------------
+
+_DEEPL_KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,80}(:fx)?$")
+
+
+def set_translation_key(key: str) -> dict[str, Any]:
+    """Store the DeepL API key used to translate release notes ("" removes it)."""
+    key = (key or "").strip()
+    store = _load_store()
+    if not key:
+        store.pop("translation", None)
+        _save_store(store)
+        return {"success": True, **translation_status()}
+    if not _DEEPL_KEY_RE.match(key):
+        return {"success": False, "error": "That does not look like a DeepL API key (letters, digits, dashes; free keys end with :fx)."}
+    store["translation"] = {"provider": "deepl", "deepl_api_key": key}
+    _save_store(store)
+    return {"success": True, **translation_status()}
+
+
+def translation_key() -> tuple[str, str]:
+    """(key, source) — the stored key, else $DEEPL_API_KEY; ("", "") when none."""
+    stored = str((_load_store().get("translation") or {}).get("deepl_api_key") or "")
+    if stored:
+        return stored, "store"
+    env = os.environ.get("DEEPL_API_KEY", "").strip()
+    return (env, "env") if env else ("", "")
+
+
+def translation_status() -> dict[str, Any]:
+    key, source = translation_key()
+    return {"provider": "deepl", "configured": bool(key), "source": source or None,
+            "plan": ("free" if key.endswith(":fx") else "pro") if key else None}
 
 
 def _effective(app_id: str) -> dict[str, Any]:

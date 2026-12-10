@@ -1,0 +1,56 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.terminal-surface {
+  background: #0b0e14;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  border-radius: 8px;
+  padding: 14px 16px;
+  height: 340px;
+  overflow-y: auto;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.terminal-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 2px;
+}
+
+.terminal-line--error {
+  color: #f87171;
+}
+
+.terminal-line--success {
+  color: #4ade80;
+}
+
+.terminal-line--warning {
+  color: #fbbf24;
+}
+
+.terminal-line--muted {
+  color: #94a3b8;
+}
+
+.terminal-line--header {
+  color: #93c5fd;
+  font-weight: 600;
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.mono-block {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

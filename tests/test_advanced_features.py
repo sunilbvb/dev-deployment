@@ -10,7 +10,6 @@ Pure Python standard library only.
 
 import http.client
 import json
-import os
 import plistlib
 import sys
 import tempfile
@@ -21,16 +20,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Setup sys.path
-BACKEND_DIR = Path(__file__).resolve().parents[1] / "features" / "deployment" / "backend"
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "features" / "deployment" / "backend"))
 
 import config
 import doctor
 import metadata
 import artifacts
 import automation
-import router
 import server
 
 from _isolation import isolate_dashboard_config, restore_dashboard_config

@@ -26,6 +26,7 @@ resolve_json_utils_path() {
     echo "$parent_dir/json_utils.sh"
 }
 JSON_UTILS_PATH="$(resolve_json_utils_path)"
+# shellcheck disable=SC2034
 CHAT_NOTIFY_PATH="$(dirname "$JSON_UTILS_PATH")/chat_notify.sh"
 
 # Source sub-components

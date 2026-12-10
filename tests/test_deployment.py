@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -758,7 +759,6 @@ class TestProfileFallback(unittest.TestCase):
             self.assertEqual(self._lookup(root, "GYO_DEV", "secret_file"), "dev.json")
 
     def test_upload_android_unlisted_profile_uses_flavor_package(self):
-        import subprocess
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _flutter_app(root / "apps" / "gyo", "gyo")
@@ -770,6 +770,56 @@ class TestProfileFallback(unittest.TestCase):
     def test_retry_utils_fails_fast_on_wrong_package_name(self):
         text = (Path(__file__).resolve().parent.parent / "features/deployment/scripts/core/known_store_errors.tsv").read_text()
         self.assertIn("APK has the wrong package name", text)
+
+    def test_retry_utils_fails_fast_when_users_cannot_upgrade(self):
+        import subprocess
+        script = Path(__file__).resolve().parent.parent / "features/deployment/scripts/core/retry_utils.sh"
+        fake = ('fake() { echo "Google Api Error: Invalid request - You cannot rollout this release because '
+                'it does not allow any existing users to upgrade to the newly added APKs."; return 1; }')
+        out = subprocess.run(
+            ["bash", "-c", f'source "{script}"; {fake}; _retryUpload "Play upload" fake x'],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(out.returncode, 1)
+        self.assertNotIn("Retrying", out.stdout)
+        self.assertIn("retrying will not help", out.stdout)
+        self.assertIn("version code is not higher", out.stdout)
+
+    def _run_version_code_conflict(self, fake_bundle):
+        import subprocess
+        scripts = Path(__file__).resolve().parent.parent / "features/deployment/scripts"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "app/build/app").mkdir(parents=True)
+            (root / "app/pubspec.yaml").write_text("name: app\nversion: 1.4.0+191\n")
+            (root / "app/build/app/a.aab").write_text("")
+            (root / "key.json").write_text("{}")
+            bundle = root / "bin/bundle"
+            bundle.write_text("#!/bin/bash\n" + fake_bundle)
+            bundle.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root / 'bin'}:/usr/bin:/bin", BUNDLE_GEMFILE="x",
+                       ANDROID_AAB_PATH=str(root / "app/build/app/a.aab"),
+                       ANDROID_PACKAGE_NAME="com.example.app", SERVICE_ACCOUNT_JSON=str(root / "key.json"))
+            fake = 'fake() { echo "it does not allow any existing users to upgrade"; return 1; }'
+            return subprocess.run(
+                ["bash", "-c", f'source "{scripts}/android/android_upload.sh"; source "{scripts}/core/retry_utils.sh"; '
+                               f'{fake}; _retryUpload "Play upload" fake x'],
+                capture_output=True, text=True, timeout=60, env=env,
+            ).stdout
+
+    def test_version_code_conflict_names_exact_numbers(self):
+        out = self._run_version_code_conflict(
+            '[ "$1" = check ] && exit 0\n'
+            'case "$*" in *track:beta*) echo "Result: [192]";; *track:internal*) echo "Result: [190, 191]";; *) echo "Result: []";; esac\n')
+        self.assertIn("version code 191 (from pubspec.yaml), but Google Play already has 192 (track: beta)", out)
+        self.assertIn("version: 1.4.0+193", out)
+        self.assertNotIn("Retrying", out)
+
+    def test_version_code_conflict_falls_back_to_generic_hint(self):
+        out = self._run_version_code_conflict("exit 1\n")
+        self.assertIn("version code is not higher", out)
+        self.assertNotIn("already has", out)
 
     def test_upload_scripts_verify_aab_package_before_upload(self):
         text = (Path(__file__).resolve().parent.parent / "features/deployment/scripts/android/android_upload.sh").read_text()
@@ -1538,6 +1588,22 @@ class TestAppDoctor(unittest.TestCase):
         self.assertIsNotNone(gw_check)
         self.assertEqual(gw_check["status"], "fail")
         self.assertIn("chmod +x", gw_check["hint"])
+
+    def test_diagnose_generic_stack_skips_mobile_checks(self):
+        import doctor
+        # A scripts folder with android/ and ios/ subfolders is not a mobile app.
+        (self.app_dir / "pubspec.yaml").unlink()
+        (self.base / ".dev-dashboard" / "apps_config.json").write_text(json.dumps([
+            {"id": "app_alpha", "path": "app_alpha", "stack": "generic"},
+        ]), encoding="utf-8")
+
+        res = doctor.diagnose_app("app_alpha")
+        ids = {c["id"] for c in res["checks"]}
+        self.assertIn("stack_skip", ids)
+        self.assertIn("app_dir_exists", ids)
+        self.assertNotIn("pubspec_yaml", ids)
+        self.assertFalse(any(i.startswith(("android_", "ios_", "cred_")) for i in ids))
+        self.assertNotEqual(res["overallStatus"], "fail")
 
     def test_diagnose_app_missing_pubspec_lock(self):
         import doctor
@@ -3613,11 +3679,248 @@ class TestMultiLocaleReleaseNotes(unittest.TestCase):
         self.assertEqual(jobs._clean_release_notes({"en-US": " Hi ", "de-DE": "", "x y": "bad"}), {"en-US": "Hi"})
 
 
+class TestReleaseNotesAutofill(unittest.TestCase):
+    """Auto-fill: the changelog section fills the source language, DeepL the others."""
+
+    CHANGELOG = """# Changelog
+
+## [Unreleased]
+- not released yet
+
+## [1.2.3] - 2026-11-03
+
+**👥 Contributors:** Jane, Bob
+
+### 💥 Breaking Changes
+* **api**: drop v1 endpoint (`aaaaaaa`, 2026-11-01, Jane)
+
+### 🚀 Features
+* **auth**: add biometric login `PROJ-12` ([`abc1234`](https://github.com/o/r/commit/abc1234def), 2026-11-01, Jane)
+* dark mode for settings (#42) (`bcd2345`, 2026-11-02, Bob)
+
+### 🐛 Bug Fixes
+* **sync**: fix crash when offline (`cde3456`, 2026-11-02, Bob)
+
+### ⚡ Performance & Refactoring
+* **core**: refactor repo layer (`def4567`, 2026-11-02, Bob)
+
+### 📦 Dependent Package Updates
+* `core_ui` 1.0.1
+
+## [1.2.2] - 2026-10-01
+### Fixed
+- old fix
+"""
+    KEY = "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d:fx"
+    EXPECTED_EN = "• Add biometric login\n• Dark mode for settings\n• Fix crash when offline"
+
+    def setUp(self):
+        import credentials
+        from metadata import notes_autofill, release_notes
+        self.cred, self.na, self.rn = credentials, notes_autofill, release_notes
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name).resolve()
+        self.app = base / "app"
+        self.app.mkdir()
+        (self.app / "pubspec.yaml").write_text("name: demo\nversion: 1.2.3+7\n", encoding="utf-8")
+        (self.app / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
+        self._saved = (credentials.CONFIG_DIR, credentials.KEYS_DIR, credentials.STORE_FILE, credentials.APPLE_KEYS_DIR)
+        credentials.CONFIG_DIR = base / "cfg"
+        credentials.KEYS_DIR = base / "cfg" / "keys"
+        credentials.STORE_FILE = base / "cfg" / "credentials.json"
+        credentials.APPLE_KEYS_DIR = base / "apple"
+        self.deploy_cfg = {"apps": {"demo": {
+            "release_locales": ["en-US", "de-DE"],
+            "release_notes_auto": {"changelog": "CHANGELOG.md", "source_locale": "en-US", "translate": True},
+        }}}
+        self.patches = [
+            mock.patch.object(config, "_resolve_app_dir", return_value=self.app),
+            mock.patch.object(config, "get_workspace_root", return_value=base),
+            mock.patch.object(config, "load_deploy_config", side_effect=lambda: self.deploy_cfg),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ]
+        for p in self.patches:
+            p.start()
+        for k in ("RELEASE_NOTES", "RELEASE_NOTES_JSON", "DEEPL_API_KEY"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        c = self.cred
+        c.CONFIG_DIR, c.KEYS_DIR, c.STORE_FILE, c.APPLE_KEYS_DIR = self._saved
+        self.tmp.cleanup()
+
+    def _deepl(self, calls: list, status: int = 200):
+        """Fake DeepL: '[DE] text' per line; or an HTTP error."""
+        import io
+        import urllib.error
+
+        def fake_urlopen(req, timeout=None):
+            body = json.loads(req.data.decode("utf-8"))
+            calls.append({"url": req.full_url, "auth": req.get_header("Authorization"), "body": body})
+            if status != 200:
+                raise urllib.error.HTTPError(req.full_url, status, "error", {}, io.BytesIO(b'{"message": "nope"}'))
+            out = {"translations": [{"text": f"[{body['target_lang']}] {t}"} for t in body["text"]]}
+            return io.BytesIO(json.dumps(out).encode("utf-8"))
+        return mock.patch.object(self.na.urllib.request, "urlopen", side_effect=fake_urlopen)
+
+    def _no_network(self):
+        return mock.patch.object(self.na.urllib.request, "urlopen", side_effect=AssertionError("network used"))
+
+    def test_changelog_section_keeps_user_facing_bullets_only(self):
+        heading, bullets = self.na.changelog_section(self.CHANGELOG, "1.2.3+45")
+        self.assertEqual(heading, "1.2.3")
+        self.assertEqual(bullets, ["Add biometric login", "Dark mode for settings", "Fix crash when offline"])
+        self.assertEqual(self.na.changelog_section(self.CHANGELOG, "")[0], "1.2.3")  # newest released, not Unreleased
+        self.assertEqual(self.na.changelog_section(self.CHANGELOG, "1.2.2")[1], ["Old fix"])
+        self.assertEqual(self.na.changelog_section(self.CHANGELOG, "9.9.9"), ("", []))
+        self.assertEqual(self.na.clean_bullet("feat(login): add SSO (#7)"), "Add SSO")
+
+    def test_whole_bullets_fit_the_limit_and_deepl_codes(self):
+        self.assertEqual(self.na._fit_lines(["• " + "a" * 30, "• " + "b" * 30], 40), "• " + "a" * 30)
+        self.assertEqual(len(self.na._fit_lines(["x" * 600], 500)), 500)
+        self.assertEqual([self.na.deepl_target(loc) for loc in ("de-DE", "en-GB", "en-US", "pt-PT", "pt-BR", "zh-TW", "no-NO", "fr-FR")],
+                         ["DE", "EN-GB", "EN-US", "PT-PT", "PT-BR", "ZH-HANT", "NB", "FR"])
+
+    def test_off_by_default_changes_nothing(self):
+        self.deploy_cfg = {"apps": {"demo": {"release_locales": ["en-US", "de-DE"]}}}
+        self.rn.save_release_notes("demo", "android", "", {"en-US": "shared"})
+        with self._no_network():
+            self.assertEqual(self.rn.resolve_notes_map(self.app, "android", "demo"), {"en-US": "shared"})
+            got = self.rn.get_release_notes("demo", "android", "")
+        self.assertEqual(got["notes"]["en-US"]["source"], "default")
+        self.assertEqual(got["auto"]["pending"], [])
+
+    def test_upload_fills_source_from_changelog_translates_and_caches(self):
+        self.assertTrue(self.cred.set_translation_key(self.KEY)["success"])
+        calls, report = [], []
+        with self._deepl(calls):
+            notes = self.rn.resolve_notes_map(self.app, "android", "demo", report=report)
+        self.assertEqual(notes["en-US"], self.EXPECTED_EN)
+        self.assertEqual(notes["de-DE"], "• [DE] Add biometric login\n• [DE] Dark mode for settings\n• [DE] Fix crash when offline")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["url"].startswith("https://api-free.deepl.com/"))
+        self.assertEqual(calls[0]["auth"], f"DeepL-Auth-Key {self.KEY}")
+        self.assertEqual((calls[0]["body"]["source_lang"], calls[0]["body"]["target_lang"]), ("EN", "DE"))
+        self.assertEqual(calls[0]["body"]["text"][0], "Add biometric login")  # bullet markers stay local
+        self.assertIn("📝 en-US: release notes from CHANGELOG.md [1.2.3]", report)
+        self.assertIn("🌐 de-DE: DeepL from en-US", report)
+        with self._no_network():  # second run: from the cache
+            self.assertEqual(self.rn.resolve_notes_map(self.app, "android", "demo"), notes)
+
+    def test_most_specific_text_wins(self):
+        self.cred.set_translation_key(self.KEY)
+        self.rn.save_release_notes("demo", "android", "", {"de-DE": "Alte Standardnotizen"})
+        with self._deepl([]):
+            # a changelog source is version-specific: its translation beats a stale default
+            self.assertTrue(self.rn.resolve_notes_map(self.app, "android", "demo")["de-DE"].startswith("• [DE]"))
+            self.rn.save_release_notes("demo", "android", "7", {"de-DE": "Eigene Notizen"})
+            self.assertEqual(self.rn.resolve_notes_map(self.app, "android", "demo")["de-DE"], "Eigene Notizen")
+            # source only from the shared default: a language's own default is kept
+            self.deploy_cfg["apps"]["demo"]["release_notes_auto"]["changelog"] = ""
+            (self.app / "android" / "fastlane" / "metadata" / "android" / "de-DE" / "changelogs" / "7.txt").unlink()
+            self.rn.save_release_notes("demo", "android", "", {"en-US": "Shared"})
+            self.assertEqual(self.rn.resolve_notes_map(self.app, "android", "demo"),
+                             {"en-US": "Shared", "de-DE": "Alte Standardnotizen"})
+
+    def test_run_panel_text_kept_and_empty_languages_translated(self):
+        self.cred.set_translation_key(self.KEY)
+        os.environ["RELEASE_NOTES_JSON"] = '{"en-US": "Typed by hand"}'
+        with self._deepl([]):
+            self.assertEqual(self.rn.resolve_notes_map(self.app, "ios", "demo"),
+                             {"en-US": "Typed by hand", "de-DE": "[DE] Typed by hand"})
+
+    def test_translation_errors_never_fail_and_never_leak_the_key(self):
+        self.cred.set_translation_key(self.KEY)
+        report = []
+        with self._deepl([], status=403):
+            notes = self.rn.resolve_notes_map(self.app, "android", "demo", report=report)
+        self.assertEqual(notes, {"en-US": self.EXPECTED_EN})
+        self.assertIn("⚠️  de-DE: not translated (DeepL rejected the API key); no notes for it", report)
+        self.assertNotIn(self.KEY, "\n".join(report))
+
+    def test_without_a_key_nothing_is_sent(self):
+        report = []
+        with self._no_network():
+            notes = self.rn.resolve_notes_map(self.app, "android", "demo", report=report)
+        self.assertEqual(list(notes), ["en-US"])
+        self.assertTrue(any("No DeepL API key" in line for line in report))
+
+    def test_run_panel_load_is_offline_and_history_is_untouched(self):
+        self.cred.set_translation_key(self.KEY)
+        with self._no_network():
+            got = self.rn.get_release_notes("demo", "android", "")
+        self.assertEqual(got["notes"]["en-US"]["source"], "changelog")
+        self.assertEqual(got["notes"]["en-US"]["detail"], "CHANGELOG.md [1.2.3]")
+        self.assertEqual(got["auto"]["pending"], ["de-DE"])
+        self.assertTrue(got["auto"]["translator"]["configured"])
+        self.assertNotIn(self.KEY, json.dumps(got))
+        with self._deepl([]):
+            res = self.rn.translate_notes("demo", "android", got["notes"]["en-US"]["text"], "en-US", ["de-DE"])
+        self.assertTrue(res["success"])
+        with self._no_network():
+            got = self.rn.get_release_notes("demo", "android", "")
+            self.assertEqual(got["notes"]["de-DE"]["source"], "translated")
+            self.assertEqual(got["auto"]["pending"], [])
+            history = self.rn.get_release_notes("demo", "android", "6")
+        self.assertEqual(history["notes"]["en-US"]["text"], "")
+
+    def test_translate_endpoint_validates_and_copies_same_language(self):
+        self.assertFalse(self.rn.translate_notes("demo", "android", "", "en-US", ["de-DE"])["success"])
+        self.assertFalse(self.rn.translate_notes("demo", "android", "hi", "bad!", ["de-DE"])["success"])
+        self.assertFalse(self.rn.translate_notes("demo", "android", "hi", "en-US", ["en-US"])["success"])
+        with self._no_network():
+            res = self.rn.translate_notes("demo", "android", "Color fix", "en-US", ["en-GB"])
+        self.assertEqual(res["translations"], {"en-GB": "Color fix"})
+        res = self.rn.translate_notes("demo", "android", "hi", "en-US", ["de-DE"])
+        self.assertFalse(res["success"])
+        self.assertIn("No DeepL API key", res["error"])
+
+    def test_translation_key_store_env_and_status_without_secret(self):
+        self.assertFalse(self.cred.set_translation_key("not a key!")["success"])
+        res = self.cred.set_translation_key(self.KEY)
+        self.assertEqual((res["configured"], res["plan"], res["source"]), (True, "free", "store"))
+        self.assertNotIn(self.KEY, json.dumps(res))
+        self.assertEqual(self.cred.STORE_FILE.stat().st_mode & 0o777, 0o600)
+        self.cred.set_translation_key("")
+        os.environ["DEEPL_API_KEY"] = "pro-key-1234567890"
+        self.assertEqual(self.cred.translation_status(), {"provider": "deepl", "configured": True, "source": "env", "plan": "pro"})
+
+    def test_settings_are_validated_and_saved(self):
+        saved = {}
+        with mock.patch.object(config, "save_deploy_config", side_effect=lambda d: saved.update(d) or {"success": True}):
+            for bad in ("../CHANGELOG.md", "/etc/passwd", "CHANGELOG.sh"):
+                self.assertFalse(self.na.save_settings("demo", bad)["success"], bad)
+            self.assertFalse(self.na.save_settings("demo", "CHANGELOG.md", "bad locale!")["success"])
+            res = self.na.save_settings("demo", "docs/CHANGELOG.md", "de_DE", True)
+        self.assertTrue(res["success"])
+        self.assertEqual(saved["apps"]["demo"]["release_notes_auto"],
+                         {"changelog": "docs/CHANGELOG.md", "source_locale": "de-DE", "translate": True})
+
+    def test_upload_log_says_where_notes_came_from(self):
+        import subprocess
+        ws = Path(self.tmp.name).resolve() / "ws"
+        (ws / ".dev-dashboard").mkdir(parents=True)
+        (ws / "pubspec.yaml").write_text("name: demo\nversion: 1.2.3+7\n", encoding="utf-8")
+        (ws / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
+        (ws / ".dev-dashboard" / "deploy_config.json").write_text(json.dumps(
+            {"apps": {"demo": {"release_notes_auto": {"changelog": "CHANGELOG.md"}}}}), encoding="utf-8")
+        root = Path(__file__).resolve().parents[1] / "features" / "deployment" / "scripts" / "core"
+        script = f'''source "{root}/project_resolver.sh"
+resolveAppDir() {{ echo "{ws}"; }}
+exportReleaseNotes demo android && printf 'JSON=[%s]' "$RELEASE_NOTES_JSON"'''
+        env = {**os.environ, "MELOS_ROOT_PATH": str(ws), "WORKSPACE_ROOT": str(ws), "DEPLOYMENT_PYTHON": sys.executable}
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("📝 en-US: release notes from CHANGELOG.md [1.2.3]", r.stdout)
+        self.assertIn('JSON=[{"en-US": "• Add biometric login\\n', r.stdout)
+
+
 class TestAndroidPreflightUnderErrexit(unittest.TestCase):
     """The AAB pre-flight helpers must not abort a `set -e` script when grep finds nothing."""
 
     def test_foreground_preflight_survives_errexit_without_permissions(self):
-        import shutil
         import subprocess
         script = Path(__file__).resolve().parent.parent / "features/deployment/scripts/android/android_upload.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -3630,6 +3933,85 @@ class TestAndroidPreflightUnderErrexit(unittest.TestCase):
                 capture_output=True, text=True,
             )
         self.assertIn("REACHED", out.stdout, out.stderr)
+
+
+class TestIosBuildSpmCacheAndStatus(unittest.TestCase):
+    """A half-deleted Swift Package cache is dropped, and a failed flutter build keeps its exit code."""
+
+    IOS = Path(__file__).resolve().parent.parent / "features/deployment/scripts/ios"
+
+    def _bash(self, body: str, cwd: str) -> "subprocess.CompletedProcess":
+        import subprocess
+        return subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; source "{self.IOS}/ios_build.sh"; {body}'],
+            capture_output=True, text=True, cwd=cwd)
+
+    def _cache(self, app: Path, paths: list, raw: str = "") -> Path:
+        cache = app / "build" / "ios" / "SourcePackages"
+        cache.mkdir(parents=True, exist_ok=True)
+        state = {"object": {"artifacts": [{"path": p} for p in paths]}, "version": 7}
+        (cache / "workspace-state.json").write_text(raw or json.dumps(state, indent=2), encoding="utf-8")
+        return cache
+
+    def test_cache_with_missing_xcframework_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp).resolve()
+            ok = app / "build/ios/SourcePackages/artifacts/a/A/A.xcframework"
+            ok.mkdir(parents=True)
+            (ok / "Info.plist").write_text("x")
+            gone = app / "build/ios/SourcePackages/artifacts/sentry/Sentry-Static/Sentry.xcframework"
+            cache = self._cache(app, [str(ok), str(gone)])
+            out = self._bash("repair_spm_artifact_cache; echo REACHED", tmp)
+            self.assertIn("REACHED", out.stdout, out.stderr)
+            self.assertIn("Sentry.xcframework", out.stdout)
+            self.assertIn("rm -rf build/ios/SourcePackages", out.stdout)
+            self.assertFalse(cache.exists())
+
+    def test_healthy_cache_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp).resolve()
+            ok = app / "build/ios/SourcePackages/artifacts/a/A/A.xcframework"
+            ok.mkdir(parents=True)
+            (ok / "Info.plist").write_text("x")
+            # Swift may escape slashes; local plugin packages (not artifacts) are ignored.
+            escaped = str(ok).replace("/", "\\/")
+            raw = ('{\n  "object" : {\n    "artifacts" : [\n      {\n        "path" : "%s"\n      }\n    ],\n'
+                   '    "dependencies" : [\n      {\n        "path" : "%s/ios/Flutter/ephemeral/Packages/.packages/x"\n'
+                   '      }\n    ]\n  }\n}\n') % (escaped, app)
+            cache = self._cache(app, [], raw=raw)
+            out = self._bash("repair_spm_artifact_cache; echo REACHED", tmp)
+            self.assertIn("REACHED", out.stdout, out.stderr)
+            self.assertNotIn("broken", out.stdout)
+            self.assertTrue(cache.exists())
+
+    def test_no_cache_is_a_no_op(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._bash("repair_spm_artifact_cache; echo REACHED", tmp)
+            self.assertEqual(out.stdout.strip(), "REACHED", out.stderr)
+
+    def test_failed_flutter_build_status_reaches_caller(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Same variable name as buildIPARaw uses: it used to be shadowed by the callee's local.
+            body = ('JSON_UTILS_PATH=/nonexistent/json_utils.sh; '
+                    'flutter() { echo "Encountered error while archiving for device."; return 3; }; '
+                    'caller() { local ipa_build_status=0 ipa_build_log_file=""; '
+                    'run_xcode_build_and_export null "" "" app-store-connect "" "" "" "" '
+                    'ipa_build_status app ipa_build_log_file; '
+                    'rm -f "$ipa_build_log_file"; echo "status=$ipa_build_status"; }; caller')
+            out = self._bash(body, tmp)
+            self.assertIn("status=3", out.stdout, out.stderr)
+
+    def test_root_cause_hint_for_missing_xcframework(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "build.log"
+            log.write_text("Error (Xcode): There is no XCFramework found at '/x/build/ios/SourcePackages/"
+                           "artifacts/sentry-apple-binaries/Sentry-Static/Sentry.xcframework'.\n")
+            out = subprocess.run(
+                ["bash", "-c", f'source "{self.IOS}/ios_diagnostics.sh"; print_ios_root_cause_hints "{log}"'],
+                capture_output=True, text=True)
+            self.assertIn("Swift Package cache is missing a binary framework", out.stdout, out.stderr)
+            self.assertIn("rm -rf build/ios/SourcePackages", out.stdout)
 
 
 class TestKeepAwake(unittest.TestCase):
@@ -3653,3 +4035,219 @@ class TestKeepAwake(unittest.TestCase):
              mock.patch.object(jobs.shutil, "which", return_value="/x"), \
              mock.patch.object(jobs.subprocess, "Popen", side_effect=OSError("boom")):
             jobs._keep_awake_for(1, "j1")
+
+
+class TestSystemKeepAwakeManager(unittest.TestCase):
+    def setUp(self):
+        from server_manager import power
+        self.power = power
+        self.power.shutdown_keep_awake()
+
+    def tearDown(self):
+        self.power.shutdown_keep_awake()
+
+    def _fake_proc(self):
+        proc = mock.MagicMock()
+        proc.poll.return_value = None
+        return proc
+
+    def test_enable_and_manual_disable_on_macos(self):
+        proc = self._fake_proc()
+        with mock.patch.object(self.power.sys, "platform", "darwin"), \
+             mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/caffeinate"), \
+             mock.patch.object(self.power.subprocess, "Popen", return_value=proc) as popen, \
+             mock.patch.object(self.power, "_get_active_work_counts", return_value={"runningJobs": 0, "runningPipelines": 0, "queueRunning": 0, "queuePending": 0, "totalActive": 0}):
+            res_on = self.power.set_keep_awake(True)
+            self.assertTrue(res_on["success"])
+            self.assertTrue(res_on["enabled"])
+            self.assertTrue(res_on["active"])
+            self.assertEqual(res_on["method"], "caffeinate")
+            self.assertEqual(popen.call_args[0][0], ["/usr/bin/caffeinate", "-i", "-s"])
+
+            res_off = self.power.set_keep_awake(False)
+            self.assertTrue(res_off["success"])
+            self.assertFalse(res_off["enabled"])
+            self.assertFalse(res_off["active"])
+            proc.terminate.assert_called_once()
+
+    def test_auto_toggles_off_after_builds_finish(self):
+        proc = self._fake_proc()
+        idle_counts = {"runningJobs": 0, "runningPipelines": 0, "queueRunning": 0, "queuePending": 0, "totalActive": 0}
+        busy_counts = {"runningJobs": 1, "runningPipelines": 0, "queueRunning": 0, "queuePending": 0, "totalActive": 1}
+
+        with mock.patch.object(self.power.sys, "platform", "darwin"), \
+             mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/caffeinate"), \
+             mock.patch.object(self.power.subprocess, "Popen", return_value=proc):
+            # Arm before build starts: stays enabled while idle
+            with mock.patch.object(self.power, "_get_active_work_counts", return_value=idle_counts):
+                armed = self.power.set_keep_awake(True, auto_off=True)
+                self.assertTrue(armed["enabled"])
+                self.assertFalse(armed["sawActiveWork"])
+
+            # Build starts -> sawActiveWork flips True, remains enabled
+            with mock.patch.object(self.power, "_get_active_work_counts", return_value=busy_counts):
+                running = self.power.sync_keep_awake(work_started=True)
+                self.assertTrue(running["enabled"])
+                self.assertTrue(running["sawActiveWork"])
+
+            # Build finishes -> no active work remains -> auto-toggles OFF
+            with mock.patch.object(self.power, "_get_active_work_counts", return_value=idle_counts):
+                finished = self.power.sync_keep_awake(work_started=False)
+                self.assertFalse(finished["enabled"])
+                self.assertFalse(finished["active"])
+                self.assertEqual(finished["lastReason"], "auto_off_builds_finished")
+                self.assertIsNotNone(finished["lastAutoOffAt"])
+                proc.terminate.assert_called_once()
+
+    def test_stays_awake_when_auto_off_disabled(self):
+        proc = self._fake_proc()
+        idle_counts = {"runningJobs": 0, "runningPipelines": 0, "queueRunning": 0, "queuePending": 0, "totalActive": 0}
+        with mock.patch.object(self.power.sys, "platform", "darwin"), \
+             mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/caffeinate"), \
+             mock.patch.object(self.power.subprocess, "Popen", return_value=proc), \
+             mock.patch.object(self.power, "_get_active_work_counts", return_value=idle_counts):
+            self.power.set_keep_awake(True, auto_off=False)
+            res = self.power.sync_keep_awake(work_started=True)
+            self.assertTrue(res["enabled"])
+            proc.terminate.assert_not_called()
+
+    def test_linux_systemd_inhibit_and_unsupported_fallback(self):
+        proc = self._fake_proc()
+        with mock.patch.object(self.power.sys, "platform", "linux"), \
+             mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/systemd-inhibit"), \
+             mock.patch.object(self.power.subprocess, "Popen", return_value=proc) as popen:
+            res = self.power.set_keep_awake(True)
+            self.assertTrue(res["success"])
+            self.assertEqual(res["method"], "systemd-inhibit")
+            self.assertEqual(popen.call_args[0][0][0], "/usr/bin/systemd-inhibit")
+        self.power.shutdown_keep_awake()
+
+        with mock.patch.object(self.power.sys, "platform", "linux"), \
+             mock.patch.object(self.power.shutil, "which", return_value=None):
+            err_res = self.power.set_keep_awake(True)
+            self.assertFalse(err_res["success"])
+            self.assertFalse(err_res["supported"])
+
+    def test_work_counts_across_jobs_pipelines_and_queue(self):
+        from pipelines import engine as pipe_engine
+        from deploy_queue import engine as q_engine
+
+        proc = self._fake_proc()
+        with mock.patch.object(self.power.sys, "platform", "darwin"), \
+             mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/caffeinate"), \
+             mock.patch.object(self.power.subprocess, "Popen", return_value=proc):
+            q_engine._reset_queue_state_for_testing()
+            self.power.set_keep_awake(True, auto_off=True)
+
+            # Simulate an active job + pending unpaused queue item
+            with jobs._JOBS_LOCK:
+                jobs._JOBS["j_awake_test"] = {"id": "j_awake_test", "status": "running"}
+            with q_engine._QUEUE_LOCK:
+                q_engine._QUEUE_ITEMS.append({"id": "q1", "status": "pending"})
+                q_engine._IS_PAUSED = False
+
+            jobs._notify_power_manager(work_started=True)
+            status_mid = self.power.get_keep_awake_status()
+            self.assertTrue(status_mid["enabled"])
+            self.assertEqual(status_mid["workCounts"]["runningJobs"], 1)
+            self.assertEqual(status_mid["workCounts"]["queuePending"], 1)
+
+            # Job finishes, but queue still has a pending unpaused item -> MUST stay awake
+            with jobs._JOBS_LOCK:
+                jobs._JOBS.pop("j_awake_test", None)
+            jobs._notify_power_manager(work_started=False)
+            self.assertTrue(self.power.get_keep_awake_status()["enabled"])
+
+            # Pipeline starts while queue clears -> MUST stay awake
+            with q_engine._QUEUE_LOCK:
+                q_engine._QUEUE_ITEMS.clear()
+            with pipe_engine._PIPELINES_LOCK:
+                pipe_engine._PIPELINE_RUNS["p_awake_test"] = {"id": "p_awake_test", "status": "running"}
+            jobs._notify_power_manager(work_started=True)
+            self.assertTrue(self.power.get_keep_awake_status()["enabled"])
+
+            # Pipeline finishes -> all work done -> auto-toggles OFF
+            with pipe_engine._PIPELINES_LOCK:
+                pipe_engine._PIPELINE_RUNS.pop("p_awake_test", None)
+            jobs._notify_power_manager(work_started=False)
+            final = self.power.get_keep_awake_status()
+            self.assertFalse(final["enabled"])
+            self.assertEqual(final["lastReason"], "auto_off_builds_finished")
+            q_engine._reset_queue_state_for_testing()
+
+    def test_http_keep_awake_endpoints(self):
+        import http.client
+        import http.server
+        import server
+        import threading
+
+        proc = self._fake_proc()
+        idle_counts = {"runningJobs": 0, "runningPipelines": 0, "queueRunning": 0, "queuePending": 0, "totalActive": 0}
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.DeploymentHandler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port)
+            token = server._get_auth_token()
+
+            with mock.patch.object(self.power.sys, "platform", "darwin"), \
+                 mock.patch.object(self.power.shutil, "which", return_value="/usr/bin/caffeinate"), \
+                 mock.patch.object(self.power.subprocess, "Popen", return_value=proc), \
+                 mock.patch.object(self.power, "_get_active_work_counts", return_value=idle_counts):
+                conn.request("GET", "/api/deployment/server/keep-awake", headers={"X-API-Token": token})
+                res_get = json.loads(conn.getresponse().read().decode("utf-8"))
+                self.assertTrue(res_get["success"])
+                self.assertFalse(res_get["enabled"])
+
+                conn.request(
+                    "POST",
+                    "/api/deployment/server/keep-awake",
+                    body=json.dumps({"enabled": True, "autoOff": True}),
+                    headers={"Content-Type": "application/json", "X-API-Token": token},
+                )
+                res_post = json.loads(conn.getresponse().read().decode("utf-8"))
+                self.assertTrue(res_post["success"])
+                self.assertTrue(res_post["enabled"])
+
+                conn.request("GET", "/api/deployment/server-status")
+                res_hb = json.loads(conn.getresponse().read().decode("utf-8"))
+                self.assertIn("keepAwake", res_hb)
+                self.assertTrue(res_hb["keepAwake"]["enabled"])
+
+                conn.request(
+                    "POST",
+                    "/api/deployment/server/keep-awake",
+                    body=json.dumps({"enabled": False}),
+                    headers={"Content-Type": "application/json", "X-API-Token": token},
+                )
+                res_off = json.loads(conn.getresponse().read().decode("utf-8"))
+                self.assertTrue(res_off["success"])
+                self.assertFalse(res_off["enabled"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+class TestRequestWorkspaceHeader(unittest.TestCase):
+    """server.py resolves X-Workspace through router.config; losing that import silently ignored the selected project."""
+
+    def test_router_exposes_workspace_helpers(self):
+        import router
+        for name in ("_get_allowed_workspace_roots", "set_request_workspace", "reset_request_workspace"):
+            self.assertTrue(callable(getattr(router.config, name, None)), name)
+
+    def test_x_workspace_header_selects_project(self):
+        import server
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            handler = server.DeploymentHandler.__new__(server.DeploymentHandler)
+            handler.headers = {"X-Workspace": str(ws)}
+            with mock.patch.object(config, "_get_allowed_workspace_roots", return_value=[ws]):
+                token = handler._extract_request_workspace()
+            self.assertIsNotNone(token)
+            try:
+                self.assertEqual(config.get_workspace_root(), ws)
+            finally:
+                config.reset_request_workspace(token)

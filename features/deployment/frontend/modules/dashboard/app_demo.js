@@ -111,6 +111,9 @@ function runSimulatedDemoExecution(cmdText) {
         writeTerminal('⚠️  Size Warning: Build increased by +18.0% (+3.8 MB)!');
         writeTerminal('Completed successfully (demo mode)', 'success');
         showToast('Demo deployment command completed!');
+        if (typeof window.notifyDemoKeepAwakeFinished === 'function') {
+            window.notifyDemoKeepAwakeFinished();
+        }
 
         const mockBuildSize = {
             success: true,

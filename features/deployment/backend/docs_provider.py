@@ -140,6 +140,13 @@ DOC_REGISTRY: dict[str, dict[str, Any]] = {
         "category": "API Endpoints",
         "file": "docs/API.md",
     },
+    "api-queue": {
+        "id": "api-queue",
+        "title": "Deployment & Build Queue APIs",
+        "description": "Multi-app sequential build queuing, FIFO execution, pause/resume, and reordering endpoints.",
+        "category": "API Endpoints",
+        "file": "docs/API.md",
+    },
     "pipelines": {
         "id": "pipelines",
         "title": "Pipelines Proposal (ADR 0001)",
@@ -361,6 +368,15 @@ Welcome to the **Dev Deployment Console** — a lightweight, zero-dependency dev
     - Low-priority background daemon watching Git branch switches and dependency lockfile changes (`pubspec.yaml`, `Podfile.lock`).
     - Silently pre-fetches dependencies via `flutter pub get` when no builds are running, eliminating cold-start build delay.
 
+15. **Deployment & Build Queue (Sequential Multi-App Runner)**
+    - Queue multiple builds across different apps and pipelines back-to-back.
+    - Executes sequentially via FIFO worker to prevent machine freezing and RAM exhaustion.
+    - Cross-workspace context switching, pause/resume, reordering, stop-on-error, and instant re-try.
+
+16. **System Keep Awake Toggle (Auto-Off After Builds)**
+    - 1-click **Keep Awake** header button holds off OS idle sleep (`caffeinate` on macOS, `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows) across builds, pipelines, and queues.
+    - Automatically toggles back off once all active builds finish so the workstation can sleep normally.
+
 ---
 
 ## 🏁 Starting the Deployment Server
@@ -376,8 +392,9 @@ python3 features/deployment/backend/server.py --port 18112
 ```
 
 - **Default Port:** `http://localhost:18112`
+- **Frontend UI:** React 19 + Meta Astryx (`features/deployment/web/`, pre-built in `web/dist/`, legacy vanilla UI at `/legacy/`)
 - **Security:** Protected by local bearer auth token (`~/.config/dev-deployment/auth_token.txt`).
-- **Zero Third-Party Dependencies:** Written in 100% Python standard library.
+- **Zero Third-Party Python Dependencies:** Written in 100% Python standard library.
 
 ---
 
@@ -507,8 +524,14 @@ def get_server_status_info(port: int = 18112, ws_root: Optional[Path] = None) ->
     ws = ws_root or get_workspace_root()
     repo_root = _get_repo_root()
     uptime_sec = int(time.time() - _START_TIME)
+    keep_awake_info: Optional[dict[str, Any]] = None
+    try:
+        import server_manager
+        keep_awake_info = server_manager.get_keep_awake_status()
+    except Exception:
+        keep_awake_info = None
 
-    return {
+    payload: dict[str, Any] = {
         "success": True,
         "status": "online",
         "port": port,
@@ -520,3 +543,6 @@ def get_server_status_info(port: int = 18112, ws_root: Optional[Path] = None) ->
         "commandToStart": "./start.sh",
         "directPythonCommand": f"python3 features/deployment/backend/server.py --port {port}",
     }
+    if keep_awake_info is not None:
+        payload["keepAwake"] = keep_awake_info
+    return payload

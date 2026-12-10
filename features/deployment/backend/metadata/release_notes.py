@@ -2,8 +2,9 @@
 
 Notes are optional. They come from (in order): the dashboard / API
 (`RELEASE_NOTES_JSON`), a plain `RELEASE_NOTES` text, then the app's fastlane
-metadata files (per-build file first, then the shared default). Pure Python
-standard library only.
+metadata files (per-build file first, then the shared default). When the app
+turns on auto-fill, the changelog and DeepL fill the gaps (`notes_autofill`).
+Pure Python standard library only.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from typing import Any, Optional
 import config
 import credentials
 
-from . import store_metadata
+from . import notes_autofill, store_metadata
+from .notes_autofill import LOCALE_RE
 from .store_metadata import METADATA_LIMITS, _clean_version, _find_metadata_roots, _notes_file, _read_file_safe
 
 logger = logging.getLogger("metadata.release_notes")
@@ -28,7 +30,6 @@ logger = logging.getLogger("metadata.release_notes")
 FASTLANE_DIR = Path(__file__).resolve().parents[2] / "fastlane"
 LANE_TIMEOUT_SECONDS = 180
 DEFAULT_LOCALE = "en-US"
-LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -129,15 +130,22 @@ def get_release_notes(app_id: str, platform: str, version: str = "") -> dict[str
     locales = get_app_locales(app_id)
     versions = _versions_found(app_dir, key)
     last = versions[0] if versions else ""
-    notes = {}
-    for loc in locales:
-        text, source = _read_locale(app_dir, key, loc, version)
-        notes[loc] = {"text": text, "source": source, "length": len(text)}
+    found = {loc: _read_locale(app_dir, key, loc, version) for loc in locales}
+    auto = notes_autofill.status(app_id, app_dir)
+    pending: list[str] = []
+    if not version:
+        # The next build (Run panel): changelog + cached translations, no network here.
+        filled = notes_autofill.fill(app_id, app_dir, locales, found, "", _limit(key), allow_network=False)
+        notes = {loc: {**n, "length": len(n["text"])} for loc, n in filled["notes"].items()}
+        pending, auto["sourceLocale"] = filled["pending"], filled["sourceLocale"] or auto["sourceLocale"]
+    else:
+        notes = {loc: {"text": t, "source": s, "detail": "", "length": len(t)} for loc, (t, s) in found.items()}
     last_notes = {loc: _read_locale(app_dir, key, loc, last)[0] for loc in locales} if last else {}
     return {
         "success": True, "appId": app_id, "platform": key, "version": version,
         "locales": locales, "limit": _limit(key), "notes": notes,
         "versions": versions, "lastBuild": {"version": last, "notes": last_notes},
+        "auto": {**auto, "pending": pending},
     }
 
 
@@ -187,24 +195,36 @@ def _locale_dir(app_dir: Path, key: str, locale: str) -> Path:
 
 # --- what an upload ships ------------------------------------------------------
 
-def resolve_notes_map(app_dir: Path, platform: str, app_id: str = "", version: str = "") -> dict[str, str]:
-    """{locale: text} for an upload; {} when there are no notes (never an error)."""
+def resolve_notes_map(app_dir: Path, platform: str, app_id: str = "", version: str = "",
+                      report: Optional[list[str]] = None) -> dict[str, str]:
+    """{locale: text} for an upload; {} when there are no notes (never an error).
+
+    `report` collects one line per auto-filled or untranslated language for the job log.
+    """
     key = _platform_key(platform)
     limit = _limit(key)
+    locales = get_app_locales(app_id) if app_id else [DEFAULT_LOCALE]
+
+    def finish(found: dict[str, tuple[str, str]], use_changelog: bool) -> dict[str, str]:
+        filled = notes_autofill.fill(app_id, app_dir, locales, found, version, limit, allow_network=True,
+                                     use_changelog=use_changelog, report=report)
+        return {loc: n["text"] for loc, n in filled["notes"].items() if n["text"]}
+
     raw_json = os.environ.get("RELEASE_NOTES_JSON", "").strip()
     if raw_json:
         try:
             parsed = json.loads(raw_json)
             if isinstance(parsed, dict):
-                return {l: str(t).strip()[:limit] for l, t in parsed.items() if LOCALE_RE.match(str(l)) and str(t).strip()}
+                # Typed in the Run panel: kept as is; auto-translate fills languages left empty.
+                return finish({loc: (str(t).strip()[:limit], "version") for loc, t in parsed.items()
+                               if LOCALE_RE.match(str(loc)) and str(t).strip()}, use_changelog=False)
         except ValueError:
             logger.warning("RELEASE_NOTES_JSON is not valid JSON; ignoring it")
-    locales = get_app_locales(app_id) if app_id else [DEFAULT_LOCALE]
     plain = os.environ.get("RELEASE_NOTES", "").strip()
     if plain:
-        return {locales[0]: plain[:limit]}
+        return finish({locales[0]: (plain[:limit], "version")}, use_changelog=False)
     tokens = [t for t in [_clean_version(version), *store_metadata._current_version_tokens(app_dir)] if t]
-    out: dict[str, str] = {}
+    found: dict[str, tuple[str, str]] = {}
     for loc in locales:
         for tok in [*tokens, ""]:
             text = ""
@@ -213,8 +233,30 @@ def resolve_notes_map(app_dir: Path, platform: str, app_id: str = "", version: s
                 if text:
                     break
             if text:
-                out[loc] = text[:limit]
+                found[loc] = (text[:limit], "version" if tok else "default")
                 break
+    return finish(found, use_changelog=True)
+
+
+def translate_notes(app_id: str, platform: str, text: Any, source_locale: Any, targets: Any) -> dict[str, Any]:
+    """Translate the source-language notes into `targets` (Run panel "Translate")."""
+    key = _platform_key(platform)
+    text = str(text or "").strip()
+    source_locale = str(source_locale or "").strip()
+    if not text:
+        return {"success": False, "error": "Nothing to translate: the source language is empty."}
+    if len(text) > notes_autofill.MAX_TRANSLATE_CHARS:
+        return {"success": False, "error": f"Text is longer than {notes_autofill.MAX_TRANSLATE_CHARS} characters."}
+    if not LOCALE_RE.match(source_locale):
+        return {"success": False, "error": f"Invalid source language '{source_locale}'."}
+    cleaned = [loc for loc in _clean_locales(targets) if loc != source_locale]
+    if not cleaned:
+        return {"success": False, "error": "Give at least one other language to translate into."}
+    res = notes_autofill.translate(text, source_locale, cleaned, _limit(key))
+    out = {"success": bool(res["translations"]) or not res["errors"], "sourceLocale": source_locale,
+           "translations": res["translations"], "errors": res["errors"]}
+    if not out["success"]:
+        out["error"] = "; ".join(f"{loc}: {why}" for loc, why in res["errors"].items())
     return out
 
 

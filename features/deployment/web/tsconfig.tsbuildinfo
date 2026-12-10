@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/api/client.ts","./src/components/configuredialog.tsx","./src/components/executionpanel.tsx","./src/components/importprojectdialog.tsx","./src/components/toolsmodals.tsx"],"version":"5.9.3"}

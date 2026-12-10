@@ -79,6 +79,56 @@ runWithAndroidEnv() {
 }
 
 #------------------------------------------------------------------------------
+# explainPlayVersionCodeConflict - Detail for "does not allow any existing users
+# to upgrade": compares the AAB's versionCode with the highest one on each Play
+# track and prints exact Why/Fix lines. Read-only. Returns 1 (caller falls back
+# to the generic hint) when either number cannot be found.
+# USAGE: explainPlayVersionCodeConflict [log_file]
+#------------------------------------------------------------------------------
+explainPlayVersionCodeConflict() {
+    local aab="${ANDROID_AAB_PATH:-}" pkg="${ANDROID_PACKAGE_NAME:-}"
+    [ -n "$aab" ] && [ -n "$pkg" ] && [ -n "${SERVICE_ACCOUNT_JSON:-}" ] || return 1
+
+    # Our build: real versionCode from the AAB (bundletool), else pubspec "+N".
+    local app_dir="${aab%%/build/*}" pubspec_version="" ours="" ours_source=""
+    [ -f "$app_dir/pubspec.yaml" ] && \
+        pubspec_version="$(sed -nE 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/p' "$app_dir/pubspec.yaml" | head -1)"
+    if command -v bundletool >/dev/null 2>&1; then
+        ours="$(bundletool dump manifest --bundle="$aab" --xpath=/manifest/@android:versionCode 2>/dev/null | tr -dc '0-9')"
+        ours_source="the AAB"
+    fi
+    if [ -z "$ours" ] && [[ "$pubspec_version" == *+* ]]; then
+        ours="$(printf '%s' "${pubspec_version##*+}" | tr -dc '0-9')"
+        ours_source="pubspec.yaml"
+    fi
+    [ -n "$ours" ] || return 1
+
+    # Google Play: highest versionCode per track (same key as the upload).
+    echo "   Checking version codes on Google Play..."
+    local track out codes max=0 max_track=""
+    for track in internal alpha beta production; do
+        out="$(FASTLANE_DISABLE_COLORS=1 runWithAndroidEnv bundle exec fastlane run google_play_track_version_codes \
+            package_name:"$pkg" track:"$track" json_key:"$SERVICE_ACCOUNT_JSON" 2>/dev/null)" || continue
+        codes="$(printf '%s\n' "$out" | grep -oE 'Result: \[[0-9, ]*\]' | tail -1 | tr -c '0-9\n' ' ')"
+        for code in $codes; do
+            if [ "$code" -gt "$max" ]; then max="$code"; max_track="$track"; fi
+        done
+    done
+    [ "$max" -gt 0 ] || return 1
+
+    local needed=$((max + 1))
+    local suggestion="+$needed"
+    [[ "$pubspec_version" == *+* ]] && suggestion="${pubspec_version%+*}+$needed"
+    echo "   Why: this build has version code $ours (from $ours_source), but Google Play already has $max (track: $max_track)."
+    echo "        Play needs a version code of $needed or higher."
+    if [ "$ours" -gt "$max" ]; then
+        echo "        (The AAB is higher than every track - another release in progress may be blocking it; check Play Console > Release overview.)"
+    fi
+    echo "   Fix: set 'version: $suggestion' in $app_dir/pubspec.yaml, rebuild, and upload again."
+    return 0
+}
+
+#------------------------------------------------------------------------------
 # verifyAabPackage - Pre-flight: the AAB's real package must equal the package we
 # are about to upload to. Catches wrong flavor/package mix-ups locally, before
 # a slow upload that Play would reject ("APK has the wrong package name").

@@ -14,8 +14,11 @@ import jobs
 from .tool_checks import _check_tool
 
 
-def _check_app_project(app_id: str, app_dir: Path) -> list[dict[str, Any]]:
-    """Verify app structure, pubspec.yaml existence, dependencies lockfile, and package name."""
+def _check_app_project(app_id: str, app_dir: Path, flutter: bool = True) -> list[dict[str, Any]]:
+    """Verify app structure, pubspec.yaml existence, dependencies lockfile, and package name.
+
+    With flutter=False only the directory is checked (non-Flutter stacks have no pubspec).
+    """
     checks = []
 
     if not app_dir.is_dir():
@@ -37,6 +40,8 @@ def _check_app_project(app_id: str, app_dir: Path) -> list[dict[str, Any]]:
         "message": f"App root directory exists ({app_dir.name})",
         "path": str(app_dir),
     })
+    if not flutter:
+        return checks
 
     pubspec_file = app_dir / "pubspec.yaml"
     if not pubspec_file.exists():

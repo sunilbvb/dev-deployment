@@ -34,10 +34,12 @@ _HISTORY_LOCK = threading.Lock()
 EXPIRY_WARNING_THRESHOLD_DAYS = 30
 
 
-def _start_in_context(target, *args) -> None:
+def _start_in_context(target, *args) -> threading.Thread:
     """Run a job thread with the request's context so it keeps the request's workspace."""
     ctx = contextvars.copy_context()
-    threading.Thread(target=ctx.run, args=(target, *args), daemon=True).start()
+    thread = threading.Thread(target=ctx.run, args=(target, *args), daemon=True)
+    thread.start()
+    return thread
 
 
 def _prune_jobs() -> None:
@@ -160,28 +162,57 @@ def _release_auto_chain_configured(app: str, env: str) -> tuple[bool, str]:
 
 
 def _trigger_chained_release(app: str, env: str, action_id: str, parent_job_id: str) -> None:
+    """Start the release action after a successful upload.
+
+    The parent (status "chaining" until now) ends as "success" with chainedJobId,
+    which the UI, the queue and the MCP server follow. The release job takes over
+    the app lock and releases it when it finishes; if it cannot start, the lock
+    is released here.
+    """
     target_cmd = None
     for c in get_commands(app).get("commands", []):
         if c.get("templateId") == action_id:
             target_cmd = c
             break
 
-    if not target_cmd:
-        _record_history_entry(parent_job_id)
-        return
+    child_id = None
+    error = f"Auto-release action '{action_id}' not found for '{app}'."
+    if target_cmd:
+        res = execute_command(
+            app=app,
+            command=target_cmd["key"],
+            runner=target_cmd.get("runner", "custom"),
+            env=env,
+            template_id=action_id,
+            flavor=env,
+            confirmed=True,
+            _assume_app_lock_held=True,
+            chained_parent_id=parent_job_id,
+            _chain_child=True,
+        )
+        child_id = res.get("jobId") if res.get("success") else None
+        error = res.get("error") or error
 
-    _record_history_entry(parent_job_id)
-    execute_command(
-        app=app,
-        command=target_cmd["key"],
-        runner=target_cmd.get("runner", "custom"),
-        env=env,
-        template_id=action_id,
-        flavor=env,
-        confirmed=True,
-        _assume_app_lock_held=True,
-        chained_parent_id=parent_job_id,
-    )
+    with _JOBS_LOCK:
+        parent = _JOBS.get(parent_job_id)
+        if parent:
+            parent["status"] = "success"
+            if child_id:
+                parent["chainedJobId"] = child_id
+            else:
+                parent["error"] = (parent.get("error") or "") + f"\nAuto-release did not start: {error}\n"
+                _release_app_lock(f"{parent.get('workspace')}:{app}", app, parent_job_id)
+    if not child_id:
+        logging.warning("Auto-release after job %s did not start: %s", parent_job_id, error)
+    _record_history_entry(parent_job_id, chained_job_id=child_id)
+
+
+def _release_app_lock(lock_key: str, app: str, job_id: str) -> None:
+    """Drop the app lock if this job holds it. Caller holds _JOBS_LOCK."""
+    held = _APP_LOCKS.get(lock_key) or _APP_LOCKS.get(app)
+    if held is not None and (held.get("job_id") == job_id or held.get("job_id") is None):
+        _APP_LOCKS.pop(lock_key, None)
+        _APP_LOCKS.pop(app, None)
 
 
 def _clean_release_notes(raw: Any) -> dict[str, str]:
@@ -241,6 +272,15 @@ def _keep_awake_for(pid: int, job_id: str) -> None:
         logging.warning("keep-awake failed: %s", exc)
 
 
+def _notify_power_manager(work_started: bool = False) -> None:
+    """Notify the server power manager when build work starts or finishes."""
+    try:
+        import server_manager
+        server_manager.sync_keep_awake(work_started=work_started)
+    except Exception:
+        pass
+
+
 def execute_command(
     app: str,
     command: str,
@@ -254,6 +294,7 @@ def execute_command(
     response_url: Optional[str] = None,
     clean_build: Optional[bool] = None,
     release_notes: Optional[dict[str, str]] = None,
+    _chain_child: bool = False,
 ) -> dict[str, Any]:
     if not app or not command:
         return {"success": False, "error": "App and command are required"}
@@ -379,7 +420,7 @@ def execute_command(
                 "env": env,
                 "flavor": flavor or env,
                 "chained_job_id": chained_parent_id,
-                "is_pipeline_step": bool(_assume_app_lock_held),
+                "is_pipeline_step": _assume_app_lock_held and not _chain_child,
                 "release_notes": notes_map,
                 "started_at": time.time(),
                 "workspace": str(ws_root.resolve()),
@@ -401,6 +442,8 @@ def execute_command(
                     "runner": "github_actions",
                 }
 
+        _notify_power_manager(work_started=True)
+
         def finish_cloud_job(return_code: int = 0, artifact_path: Optional[str] = None) -> None:
             finished_ts = time.time()
             with _JOBS_LOCK:
@@ -419,6 +462,7 @@ def execute_command(
                         _APP_LOCKS.pop(lock_key, None)
 
             _record_history_entry(job_id)
+            _notify_power_manager(work_started=False)
             try:
                 import notifications
                 with _JOBS_LOCK:
@@ -477,7 +521,7 @@ def execute_command(
             "env": env,
             "flavor": flavor or env,
             "chained_job_id": chained_parent_id,
-            "is_pipeline_step": bool(_assume_app_lock_held),
+            "is_pipeline_step": _assume_app_lock_held and not _chain_child,
                 "release_notes": notes_map,
             "started_at": time.time(),
             "workspace": str(ws_root.resolve()),
@@ -501,6 +545,7 @@ def execute_command(
             }
 
     _keep_awake_for(process.pid, job_id)
+    _notify_power_manager(work_started=True)
 
     def stream_pipe(pipe, field: str) -> None:
         try:
@@ -558,16 +603,15 @@ def execute_command(
             job = _JOBS.get(job_id)
             if job:
                 job["status"] = "chaining" if should_chain else status
-            if not should_chain and not _assume_app_lock_held:
-                held = _APP_LOCKS.get(lock_key) or _APP_LOCKS.get(app)
-                if held is not None and (held.get("job_id") == job_id or held.get("job_id") is None):
-                    _APP_LOCKS.pop(lock_key, None)
-                    _APP_LOCKS.pop(app, None)
+            # A chained release job inherited the lock from its upload, so it releases it.
+            if not should_chain and (not _assume_app_lock_held or _chain_child):
+                _release_app_lock(lock_key, app, job_id)
 
         if should_chain:
             _trigger_chained_release(app, env, action_id, job_id)
         else:
             _record_history_entry(job_id)
+            _notify_power_manager(work_started=False)
             try:
                 import notifications
                 with _JOBS_LOCK:

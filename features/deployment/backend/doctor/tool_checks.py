@@ -84,12 +84,13 @@ def _check_flutter_sdk() -> dict[str, Any]:
         }
 
 
-def _check_toolchain(ws_root: Path) -> list[dict[str, Any]]:
-    """Check base CLI utilities: Flutter, Git, Bash, Melos."""
+def _check_toolchain(ws_root: Path, include_flutter: bool = True) -> list[dict[str, Any]]:
+    """Check base CLI utilities: Flutter (when applicable), Git, Bash, Melos."""
     checks = []
 
     # 1. Flutter SDK
-    checks.append(_check_flutter_sdk())
+    if include_flutter:
+        checks.append(_check_flutter_sdk())
 
     # 2. Git
     git_info = _check_tool("git")

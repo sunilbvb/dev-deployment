@@ -814,3 +814,23 @@ button.ui-sidebar-item {
     font-size: 0.75rem;
     padding: 4px 8px;
 }
+
+/* Header Keep Awake toggle pill */
+button.keep-awake-btn {
+    font-family: inherit;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    transition: all 0.15s ease;
+}
+button.keep-awake-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+button.keep-awake-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed !important;
+}
+button.keep-awake-btn.keep-awake-active {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.15);
+}

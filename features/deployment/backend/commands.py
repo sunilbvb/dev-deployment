@@ -42,6 +42,19 @@ STORE_UPLOAD_TEMPLATE_IDS = {"upload_ipa", "upload_aab", "deploy_ipa", "deploy_a
 _STORE_SHIPPING_ACTIONS = {"deployIPA", "uploadIPA", "deployAAB", "uploadAAB", "deployBothPlatforms"}
 _STORE_SHIPPING_ACTIONS_LOWER = {act.lower() for act in _STORE_SHIPPING_ACTIONS}
 
+# Templates the GitHub Actions cloud runner can build (same rule as the Run panel).
+CLOUD_RUNNER_TEMPLATE_IDS = {"build_apk", "build_aab", "deploy_aab", "upload_aab"}
+
+
+def resolve_runner(cmd: dict[str, Any], requested: str = "") -> str:
+    """Runner for an allowed command: GitHub Actions when the request asks for it and
+    the command is an Android build, otherwise the command's own runner."""
+    if requested == "github_actions" and (
+        cmd.get("platform") == "android" or cmd.get("templateId") in CLOUD_RUNNER_TEMPLATE_IDS
+    ):
+        return "github_actions"
+    return cmd.get("runner") or requested or "make"
+
 
 def _resolve_command(template: str, app_id: str, flavor: str, deploy_cfg: dict[str, Any]) -> str:
     app_cfg = deploy_cfg.get("apps", {}).get(app_id, {})

@@ -23,6 +23,7 @@ The Dev Deployment Console provides a robust REST API powering both the web UI a
 15. [Wireless ADB Device Management & Parallel Push](#wireless-adb-device-management--parallel-push)
 16. [Build Time Profiler & Bottleneck Heatmap](#build-time-profiler--bottleneck-heatmap)
 17. [Smart Silent Cache Warmer](#smart-silent-cache-warmer)
+18. [Deployment & Build Queue](#deployment--build-queue)
 
 ---
 
@@ -85,8 +86,8 @@ curl -s -H "X-API-Token: $TOKEN" \
 
 | Method | Endpoint | Query / Body | Returns / Purpose |
 |:---|:---|:---|:---|
-| `POST` | `/api/deployment/execute` | `{"app", "templateId", "flavor", "confirmed", "releaseNotes": {"en-US": "..."}}` | Starts asynchronous build job; optional `releaseNotes` ride along to the upload. Rejects arbitrary commands; only pre-verified template actions run. |
-| `GET` | `/api/deployment/job` | `?id=<job_id>` | Polls job execution state: `running`, `success`, `error`, `stopped`, stdout/stderr chunks, duration. |
+| `POST` | `/api/deployment/execute` | `{"app", "templateId", "flavor", "confirmed", "runner", "releaseNotes": {"en-US": "..."}}` | Starts asynchronous build job; optional `releaseNotes` ride along to the upload. Rejects arbitrary commands; only pre-verified template actions run. `runner: "github_actions"` is honoured for Android builds (`build_apk`, `build_aab`, `deploy_aab`, `upload_aab` or platform `android`); any other value uses the command's own runner. |
+| `GET` | `/api/deployment/job` | `?id=<job_id>` | Polls job execution state: `running`, `success`, `error`, `stopped`, stdout/stderr chunks, duration. An upload with auto-release is `chaining` while the release action starts, then `success` with `chainedJobId` (the release job to follow). |
 | `POST` | `/api/deployment/stop` | `{"jobId": "<job_id>"}` | Sends `SIGTERM` (followed by `SIGKILL`) to terminate active process group. Releases app busy lock. |
 | `GET` | `/api/deployment/running-jobs` | – | Returns list of all currently active jobs across all projects. |
 | `GET` | `/api/deployment/history` | `?app=&flavor=&status=&limit=50` | Queries past execution records from `<project>/.dev-dashboard/deployment_history.jsonl`. |
@@ -110,7 +111,7 @@ curl -s -H "X-API-Token: $TOKEN" \
 
 | Method | Endpoint | Query Parameters | Returns / Purpose |
 |:---|:---|:---|:---|
-| `GET` | `/api/deployment/doctor` | `?app=<app_id>&flavor=<flavor>` | Runs 12+ pre-flight diagnostics (Flutter SDK, Android SDK, CocoaPods, keystores, provisioning profiles, Git clean status, Firebase configs). |
+| `GET` | `/api/deployment/doctor` | `?app=<app_id>&flavor=<flavor>` | Runs 12+ pre-flight diagnostics (Flutter SDK, Android SDK, CocoaPods, keystores, provisioning profiles, Git clean status, Firebase configs). Checks follow the app's detected stack: `generic`/`node` apps get an `info` check `stack_skip` instead of Android, iOS and credential checks; non-Flutter stacks skip `pubspec_yaml`/`pubspec_lock`. |
 
 ### Response Schema:
 ```json
@@ -234,9 +235,11 @@ curl -s -H "X-API-Token: $TOKEN" \
 
 | Method | Endpoint | Query / Body | Returns / Purpose |
 |:---|:---|:---|:---|
-| `GET` | `/api/deployment/server-status` | – | Lightweight heartbeat ping returning online status, port, and auth token for local/file:// clients. |
-| `GET` | `/api/deployment/server/status` | – | Detailed server telemetry: uptime seconds, PID, memory, active workspace root. |
+| `GET` | `/api/deployment/server-status` | – | Lightweight heartbeat ping returning online status, port, `keepAwake` snapshot, and auth token for local/file:// clients. |
+| `GET` | `/api/deployment/server/status` | – | Detailed server telemetry: uptime seconds, PID, memory, `keepAwake` snapshot, active workspace root. |
 | `GET` | `/api/deployment/server/service-status` | – | Detects if desktop shortcut or systemd user service is installed on host. |
+| `GET` | `/api/deployment/server/keep-awake` | – | Returns system Keep Awake state (`enabled`, `active`, `autoOff`, `hasActiveWork`, `workCounts`, `method`, `lastReason`). |
+| `POST` | `/api/deployment/server/keep-awake` | `{"enabled": true, "autoOff": true}` | Enables or disables OS sleep prevention (`caffeinate` on macOS, `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows). When `autoOff` is `true`, automatically turns off once active jobs, pipelines, and queue items complete. |
 | `POST` | `/api/deployment/server/start` | `{"port": 18112}` | Spawns background server process. |
 | `POST` | `/api/deployment/server/stop` | – | Gracefully shuts down active server process. |
 | `POST` | `/api/deployment/server/end` | – | Graceful termination alias for Stop Server. |
@@ -336,10 +339,13 @@ Incoming requests are accepted if ANY of the following match:
 |:---|:---|:---|:---|
 | `GET` | `/api/deployment/metadata` | `?app=<app_id>` | Reads multi-locale Fastlane metadata and release notes with character counts and store policy limits. |
 | `POST` | `/api/deployment/metadata/save` | `{"app": "...", "platform": "android|ios", "locale": "...", "releaseNotes": "...", "title": "...", "version": "42"}` | Atomically saves localized release notes and metadata back to project Fastlane structure. With `version` (build number or version name) only that version's notes are written (`changelogs/<version>.txt` on Android, `release_notes_<version>.txt` on iOS); uploads prefer them over the shared default. |
-| `GET` | `/api/deployment/release-notes` | `?app=&platform=android\|ios&version=` | Notes of every app language for a build (`version` empty = shared default), the versions that have notes, and the last build's notes. |
+| `GET` | `/api/deployment/release-notes` | `?app=&platform=android\|ios&version=` | Notes of every app language for a build (`version` empty = shared default), the versions that have notes, and the last build's notes. Each note has `source` (`version`, `default`, `changelog`, `translated` or empty) and `detail`. `auto` = `{changelog, sourceLocale, translate, changelogFound, translator: {provider, configured, source, plan}, pending: [locales]}`; with `version` empty (the next build) the changelog and cached translations are applied without network calls, and `pending` lists languages still to translate. The key is never returned. |
 | `POST` | `/api/deployment/release-notes/save` | `{"app", "platform", "version", "notes": {"en-US": "...", "de-DE": "..."}}` | Saves per-language notes for a build; empty text removes that language's file for the build. Enforces store limits (500 Play / 4000 App Store). |
 | `POST` | `/api/deployment/release-notes/publish` | `{"app", "platform", "version", "notes": {...}, "identifier": "<bundle id>"}` | Saves, then (iOS) pushes every language to that TestFlight build. Android is save-only: Play cannot edit a published release. |
 | `POST` | `/api/deployment/release-notes/locales` | `{"app", "locales": ["en-US", "de-DE"]}` | Sets the languages release notes are written in for this app (stored as `release_locales` in the deploy config). |
+| `POST` | `/api/deployment/release-notes/auto` | `{"app", "changelog": "CHANGELOG.md", "sourceLocale": "en-US", "translate": true}` | Auto-fill settings for the app (`release_notes_auto` in the deploy config). `changelog` is a `.md`/`.txt` path inside the app or project folder (`""` = off). |
+| `POST` | `/api/deployment/release-notes/translate` | `{"app", "platform", "text", "sourceLocale", "targets": ["de-DE"]}` | Translates the source text with DeepL into `targets` → `{translations: {locale: text}, errors: {locale: why}}`, cut to the store limit by whole lines. Same-language targets are copied. |
+| `POST` | `/api/deployment/release-notes/translator-key` | `{"key": "…:fx"}` | Saves the DeepL API key in the per-user credential store (`""` removes it); returns `{configured, source, plan}` only. |
 | `GET` | `/api/deployment/release-notes/store-locales` | `?app=&platform=&identifier=` | Reads the languages already set up in the store listing (Play `listings` / App Store version localizations) via fastlane. |
 | `GET` | `/api/deployment/release-notes/identifier` | `?app=&platform=&flavor=` | Bundle id / package name discovered for the app. |
 | `POST` | `/api/deployment/metadata/update-build` | `{"app": "...", "bundleId": "com.example.app", "buildNumber": "42", "releaseNotes": "...", "locale": "en-US", "saveToFiles": true}` | iOS only. Sets the TestFlight "What to Test" notes of an already-uploaded build via the fixed `ios update_testflight_notes` lane (needs the app's Apple API key). Also saves the per-version file unless `saveToFiles` is `false`. Android has no equivalent: Play only edits notes of draft releases. |
@@ -371,4 +377,21 @@ Incoming requests are accepted if ANY of the following match:
 | Method | Endpoint | Query / Body | Returns / Purpose |
 |:---|:---|:---|:---|
 | `GET` | `/api/deployment/security/permissions` | `?app=<app_id>` | Audits Android permissions, cleartext HTTP, exported components, and Apple privacy manifest strings. |
+
+---
+
+## Deployment & Build Queue
+
+| Method | Endpoint | Query / Body | Returns / Purpose |
+|:---|:---|:---|:---|
+| `GET` | `/api/deployment/queue` | – | Returns live queue status: pending list, currently running item, `isPaused` flag, and stats counts (`total`, `pending`, `running`, `completed`, `failed`). |
+| `POST` | `/api/deployment/queue/add` | `{"app": "...", "type": "command"\|"pipeline", "command": "...", "runner": "...", "flavor": "...", "templateId": "...", "cleanBuild": true, "releaseNotes": {...}, "stopOnError": true, "confirmed": false}` | Validates and enqueues a build job for sequential FIFO background execution across multiple apps. Starts runner thread if idle. A PROD store deploy (or a pipeline that needs confirmation) returns `400` with `needsConfirmation: true` unless `confirmed: true`, because queued items later run unattended. |
+| `POST` | `/api/deployment/queue/remove` | `{"itemId": "<id>"}` | Removes an item from the queue. If item is currently active, stops the running process group and cancels the task. |
+| `POST` | `/api/deployment/queue/reorder` | `{"itemIds": ["id1", "id2", ...]}` | Updates the execution sequence of pending queue items according to user preference. |
+| `POST` | `/api/deployment/queue/clear` | `{"clearAll": false\|true}` | Purges pending items (or completed history when `clearAll: false`). |
+| `POST` | `/api/deployment/queue/pause` | – | Pauses queue processing after current running job completes. |
+| `POST` | `/api/deployment/queue/resume` | – | Unpauses queue and starts processing next pending item. |
+| `POST` | `/api/deployment/queue/stop-current` | – | Immediately stops currently executing queue item. |
+| `POST` | `/api/deployment/queue/retry` | `{"itemId": "<id>"}` | Re-enqueues a failed or cancelled item back to pending state. Pending, running and completed items are refused. |
+
 
