@@ -294,6 +294,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `sentinel/` | Expiry sentinel monitors for Apple certificates (.cer/.p12/.mobileprovision), Android Keystores, and Firebase project configuration mismatch checks (`parsers.py`, `apple_sentinel.py`, `android_sentinel.py`, `firebase_sentinel.py`, `runner.py`) | `check_app_sentinel`, `check_workspace_sentinel`, `check_apple_expiry`, `check_android_keystore_expiry`, `check_firebase_mismatch` |
 | `build_size/` | Build size archive diffing, historical artifact tracking, uncompressed raw asset detection (`ZIP_STORED` ≥ 500 KB), breakdown by file type (`formatter.py`, `archive_inspector.py`, `history_tracker.py`, `analyzer.py`) | `find_build_artifact`, `inspect_archive_contents`, `compare_build_size`, `inspect_and_diff_job`, `get_build_size_info` |
 | `doctor/` | Pre-flight App Doctor diagnostics (`tool_checks.py`, `project_checks.py`, `runner.py`), pre-release deep link & universal link validator (`deep_links.py`), and mobile permissions & security inspector (`permissions.py`) | `diagnose_app`, `extract_android_domains`, `extract_ios_domains`, `validate_app_deep_links`, `verify_android_assetlinks`, `verify_apple_aasa`, `inspect_app_security`, `scan_android_security`, `scan_ios_security` |
+| `store_access/` | Store access & tester/device diagnostics (`jwt_signer.py`, `asc_client.py`, `ipa_inspector.py`, `play_inspector.py`, `lookup.py`): ES256/RS256 JWT signing via OpenSSL, App Store Connect TestFlight tester/user/sandbox lookup, `.ipa` `embedded.mobileprovision` UDID cross-checks, Google Play track status inspection, and confirmation-gated TestFlight invites | `lookup_testflight_account`, `check_ios_device_access`, `get_store_distribution_status`, `inspect_ipa_provisioning`, `inspect_play_tracks`, `invite_testflight_tester` |
 | `picker.py` | Native folder/file dialogs (`osascript` on macOS, `zenity` on Linux); remembers chosen folders for inspection | `pick_path`, `was_picked` |
 | `p8.py` | `.p8` upload endpoint, delegating to `credentials.py` | `upload_p8_key` |
 
@@ -310,7 +311,8 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `src/types.ts` | TypeScript interfaces matching backend REST schemas |
 | `src/components/ImportProjectDialog.tsx` | Native folder picker, path inspector, and project import |
 | `src/components/ExecutionPanel.tsx` | Run/Queue/Stop controls, PROD confirmation `AlertDialog`, inline multi-locale release notes, Live Terminal, and History tab |
-| `src/components/ToolsModals.tsx` | Astryx dialogs for App Doctor, Sentinel, Build Queue, QR & Wireless ADB, Build Size & Profiler, Deep Links, Security, Symbols, Version Bumper, Store Metadata, Docs, and Server Console |
+| `src/components/ToolsModals.tsx` | Astryx dialogs for App Doctor, Sentinel, Build Queue, QR & Wireless ADB, Build Size & Profiler, Deep Links, Security, Symbols, Version Bumper, Store Metadata, Store Access (`StoreAccessModal.tsx`), Docs, and Server Console |
+| `src/components/StoreAccessModal.tsx` | Store Access, TestFlight Account Lookup, iOS Device/IPA UDID cross-check, and Store Track Status dialog |
 | `src/components/ConfigureDialog.tsx` | Configure modal tabs: General & Identifiers, Keys & Credentials, Pipelines builder, Webhooks, and GitHub Actions |
 
 `features/deployment/frontend/` (legacy vanilla JS UI, served at `/legacy/` or as fallback if `web/dist/` is absent):
@@ -479,6 +481,7 @@ Every tracked file and what it owns. Paths are relative to the repository root.
 | `tests/test_deployment.py` | Discovery and layouts, flavors, commands, credentials (scan/import/env/migration), import layouts, native picker, per-tab job context |
 | `tests/test_api.py` | Router exports, health, workspace list |
 | `tests/test_security_guards.py` | Host/origin checks, auth, body limits, webhook auth, UI routes |
+| `tests/test_store_access.py` | ES256 JWT DER-to-raw signing, `.ipa` `embedded.mobileprovision` UDID extraction, TestFlight internal/external/sandbox lookup edge cases, Portal-vs-IPA UDID cross-checks, Play track draft detection, ChatOps `whois`/`udid` parsing |
 | `.github/workflows/ci.yml` | CI: tests and lint |
 
 Run: `python3 -m unittest discover -s tests` (Python ≥ 3.10).

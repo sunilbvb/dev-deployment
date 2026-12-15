@@ -70,6 +70,7 @@ Open `http://localhost:18112`, pick a project tab, select an app, choose an envi
 - **Interactive Offline Demo Mode:** Explore, test simulated builds, diagnostics, and size diffs without running the backend server.
 - **Pre-flight "App Doctor":** 12+ diagnostic checks (Flutter SDK, Android SDK, CocoaPods, keystores, provisioning profiles, Git cleanliness, Firebase configs) catching issues before long builds.
 - **Pre-Release Deep Link & Universal Link Validator:** Live `assetlinks.json` & `apple-app-site-association` verification, intent-filter inspection, and universal domain health audits.
+- **Store Access, TestFlight Account Lookup & iOS Device Inspector:** Search TestFlight external testers, App Store Connect internal users, and Sandbox IAP accounts by colleague name/email across all apps & flavors; cross-check Apple Developer Portal UDIDs against `.ipa` `embedded.mobileprovision`; inspect TestFlight builds/groups and Google Play track release states (flagging `draft` traps).
 - **Optional multi-language release notes:** shipped with every Play / TestFlight upload (never blocks a build), added inline in the Run panel, reused from the last build, and fixed later from History (iOS can publish to the TestFlight build). Opt-in auto-fill takes the source language from `CHANGELOG.md` and translates the others with DeepL. See [Release notes](#-release-notes).
 - **Store Metadata & Localized Release Notes Previewer:** Fastlane metadata manager with character limit checks and live Google Play & App Store update card mockups.
 - **Crash Symbol Vault (dSYM & ProGuard Mappings):** Discovers ProGuard/R8 `mapping.txt` and Apple `.dSYM` archives with SHA-256 integrity digests and 1-click in-memory ZIP export.
@@ -350,7 +351,7 @@ cd features/mcp && dart pub get
 claude mcp add dev-deployment -- dart run "$PWD/bin/server.dart"
 ```
 
-- **33 fixed tools**, e.g. `doctor`, `list_commands`, `run_command`, `wait_job` (waits with progress), `queue_add`, `pipeline_run`, `version_bump`, `release_notes_save`. Tools send ids only, never command text.
+- **37 fixed tools**, e.g. `doctor`, `list_commands`, `run_command`, `wait_job` (waits with progress), `queue_add`, `pipeline_run`, `version_bump`, `release_notes_save`, `testflight_lookup`, `ios_device_check`, `store_status`, `testflight_invite`. Tools send ids only, never command text.
 - **PROD store deploys** need approval: when the client supports it, the server shows the user an approve/decline dialog; otherwise the model may set `confirmed: true` only after the user said yes in chat.
 - **Resources:** full job logs (`deployment://jobs/{jobId}/log`), doctor reports and console docs. **Prompts:** `preflight_check`, `release_app`, `deployment_status`.
 - Keys, credential uploads, webhooks and server controls are not exposed.
@@ -379,7 +380,7 @@ Broadcast deployment outcomes and trigger automated builds from any third-party 
 Trigger builds or multi-step pipelines via HTTP POST to `/api/deployment/webhook/incoming`:
 - **GitHub Actions:** Ingests `ping`, `push`, `workflow_dispatch`, and `repository_dispatch` events (`X-GitHub-Event`, `X-Hub-Signature-256`).
 - **GitLab CI:** Ingests Push and Pipeline webhooks authenticated via `X-Gitlab-Token`.
-- **Slack Slash Command:** Ingests `/deploy <app> <flavor> <template>` or `/deploy pipeline <pipeline_id>` directly from Slack channels (`application/x-www-form-urlencoded`).
+- **Slack Slash Command:** Ingests `/deploy <app> <flavor> <template>`, `/deploy pipeline <pipeline_id>`, or self-service lookups (`/deploy whois <name-or-email>`, `/deploy devices <udid-or-name>`, `/deploy store-status <app> [flavor]`) directly from Slack channels (`application/x-www-form-urlencoded`).
 - **cURL / Generic JSON:** Trigger any deployment command or pipeline with a simple cURL snippet.
 - **Authentication:** Protected by `WEBHOOK_SECRET` (HMAC SHA-256 / Bearer token) or session `X-API-Token`.
 

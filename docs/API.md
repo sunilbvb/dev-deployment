@@ -394,4 +394,15 @@ Incoming requests are accepted if ANY of the following match:
 | `POST` | `/api/deployment/queue/stop-current` | – | Immediately stops currently executing queue item. |
 | `POST` | `/api/deployment/queue/retry` | `{"itemId": "<id>"}` | Re-enqueues a failed or cancelled item back to pending state. Pending, running and completed items are refused. |
 
+---
+
+## Store Access, TestFlight Lookup & Device Diagnostics
+
+| Method | Endpoint | Query / Body | Returns / Purpose |
+|:---|:---|:---|:---|
+| `GET` | `/api/deployment/store/testflight-lookup` | `?q=<query>&app=<app_id>&flavor=<flavor>&sandbox=1` | Searches TestFlight external testers (`/v1/betaTesters`), App Store Connect internal users (`/v1/users`), and optional Sandbox IAP accounts across configured `.p8` keys. Surfaces invite states, active builds per group, 403 permission hints, multi-bundle coverage warnings, and a copyable `summaryText`. |
+| `GET` | `/api/deployment/store/devices` | `?q=<udid_or_name>&app=<app_id>&flavor=<flavor>&ipaPath=` | Inspects the built `.ipa`'s `embedded.mobileprovision` (`ProvisionedDevices`) and cross-checks against Apple Developer Portal (`/v1/devices`) to diagnose `MISSING_FROM_IPA`, `APP_STORE_PROFILE`, or `READY` states. |
+| `GET` | `/api/deployment/store/status` | `?app=<app_id>&flavor=<flavor>` | Returns live iOS TestFlight recent builds/beta groups alongside Android Google Play track releases (`completed` vs `draft` warnings). |
+| `POST` | `/api/deployment/store/testflight-invite` | `{"app": "...", "email": "...", "firstName": "...", "lastName": "...", "groupName": "...", "resend": false, "confirmed": true}` | Confirmation-gated action to add a colleague to a TestFlight Beta Group or resend their invitation. Returns `needsConfirmation: true` when `confirmed` is not `true`. |
+
 

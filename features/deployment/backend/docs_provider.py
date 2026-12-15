@@ -377,6 +377,11 @@ Welcome to the **Dev Deployment Console** — a lightweight, zero-dependency dev
     - 1-click **Keep Awake** header button holds off OS idle sleep (`caffeinate` on macOS, `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows) across builds, pipelines, and queues.
     - Automatically toggles back off once all active builds finish so the workstation can sleep normally.
 
+17. **Store Access, TestFlight Account Lookup & iOS Device Diagnostics**
+    - Search TestFlight external testers, App Store Connect internal users, and Sandbox IAP accounts across all configured `.p8` keys and bundle IDs (`GET /api/deployment/store/testflight-lookup`).
+    - Cross-check `.ipa` `embedded.mobileprovision` UDIDs against Apple Developer Portal devices (`GET /api/deployment/store/devices`).
+    - Inspect live TestFlight builds/groups and Google Play track release statuses (`GET /api/deployment/store/status`), and send confirmation-gated TestFlight invites (`POST /api/deployment/store/testflight-invite`).
+
 ---
 
 ## 🏁 Starting the Deployment Server
@@ -490,6 +495,7 @@ def get_doc_content(doc_id: str, ws_root: Optional[Path] = None) -> dict[str, An
                 "Build Time Profiler & Bottleneck Heatmap",
                 "Smart Silent Cache Warmer",
                 "Hybrid Distributed Builds (GitHub Actions + Local Parallel Matrix)",
+                "Store Access, TestFlight Lookup & Device Diagnostics",
             ],
         }
         if doc_id.startswith("api-") and doc_id in api_slices:

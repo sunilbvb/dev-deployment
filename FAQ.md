@@ -28,6 +28,7 @@ For quickstart and installation, see [README.md](file:///home/sunil-bakale/IdeaP
 19. [Hybrid Distributed Builds (GitHub Actions + Local Parallel Matrix)](#19-hybrid-distributed-builds-github-actions--local-parallel-matrix)
 20. [Mobile Automation Innovations (OTA QR, Wireless ADB, ChatOps, Profiler, Warmer)](#20-mobile-automation-innovations-ota-qr-wireless-adb-chatops-profiler-warmer)
 21. [Deployment & Build Queue (Sequential Multi-App Runner)](#21-deployment--build-queue-sequential-multi-app-runner)
+22. [Store Access, TestFlight Account Lookup & iOS Device Diagnostics](#22-store-access-testflight-account-lookup--ios-device-diagnostics)
 
 ---
 
@@ -1020,6 +1021,25 @@ Here are the high-impact mobile automation features built into the Dev Deploymen
   - `POST /api/deployment/queue/stop-current`: Stop currently executing build.
   - `POST /api/deployment/queue/retry`: Re-enqueue failed build.
 
+
+## 22. Store Access, TestFlight Account Lookup & iOS Device Diagnostics 🔍📱
+
+### How do I answer a colleague asking "Which iOS account of mine is registered on TestFlight?"
+Open **Store & Testers** in the sidebar (or run `/deploy whois <name-or-email>` in Slack ChatOps, or call `testflight_lookup` via MCP):
+- **Searches everywhere at once:** Scans all configured App Store Connect `.p8` keys and bundle IDs in the workspace (useful when a colleague is on `staging` but missing from `prod`).
+- **Checks Internal + External + Sandbox:** Queries `/v1/betaTesters` (external testers), `/v1/users` (App Store Connect internal team members), and optionally `/v1/sandboxTesters` (IAP sandbox accounts).
+- **Handles Apple's real-world edge cases:**
+  - **Invited email vs. device Apple ID:** Apple only exposes the invited email (`betaTesters.email`); if someone redeemed an invite while signed into a different personal Apple ID or via a Public Link, the console surfaces an explicit advisory.
+  - **Invited / Revoked / Expired Builds:** Flags testers stuck in `INVITED`, `REVOKED`, or assigned to a Beta Group whose latest build expired (>90 days) or is still `PROCESSING`.
+  - **`.p8` Key Permissions (`403`):** Keys with `Developer` role can upload builds, whereas `/v1/users` requires `Admin`/`Account Holder` and `/v1/betaTesters` requires `App Manager`/`Admin`/`Marketing`. The console degrades gracefully and prints the exact role needed.
+
+### Why does my colleague's iOS OTA QR install fail with "Unable to Install App" / "Integrity could not be verified"?
+Open **Store & Testers** → **iOS Devices & IPA UDIDs** (or `ios_device_check` in MCP):
+- Extracts `embedded.mobileprovision` directly from the built `.ipa` in memory and cross-checks its `ProvisionedDevices` list against Apple Developer Portal (`/v1/devices`).
+- Immediately detects **`MISSING_FROM_IPA`** (UDID was added in Apple Portal *after* the IPA/profile was built) and **`APP_STORE_PROFILE`** (App Store IPA cannot be installed via ad-hoc OTA QR — use TestFlight).
+
+### Why can't Android QA testers see a newly uploaded Google Play Internal Test build?
+Open **Store & Testers** → **Store Track Status** (or `store_status` in MCP). The backend opens a temporary Google Play Developer API edit, reads all track releases, and flags any track stuck in **`draft`** status (a common Play Console trap where uploads are never rolled out to testers).
 
 ### 11. Where are the REST API endpoints documented, and how does the in-app Documentation Hub work? 🔌📖
 - **Living API Reference in `docs/API.md`:** All 45+ backend REST APIs across 16 domains are rigorously documented with HTTP methods, query/body payloads, JSON return shapes, and bearer authentication rules.
