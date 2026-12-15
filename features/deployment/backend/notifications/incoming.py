@@ -79,11 +79,20 @@ def parse_incoming_webhook_payload(
             raw_text = (form.get("text") or [""])[0].strip()
             tokens = raw_text.split()
             if tokens:
-                if tokens[0].lower() in ("pipe", "pipeline", "run-pipeline") and len(tokens) >= 2:
+                verb = tokens[0].lower()
+                if verb in ("whois", "testflight", "tester"):
+                    data = {"action": "testflight_lookup", "query": " ".join(tokens[1:]).strip()}
+                elif verb in ("devices", "udid", "device"):
+                    data = {"action": "ios_device_check", "query": " ".join(tokens[1:]).strip()}
+                elif verb in ("store-status", "store", "tracks") and len(tokens) >= 2:
+                    data = {"action": "store_status", "app": tokens[1]}
+                    if len(tokens) >= 3:
+                        data["flavor"] = tokens[2]
+                elif verb in ("pipe", "pipeline", "run-pipeline") and len(tokens) >= 2:
                     data = {"pipeline": tokens[1]}
                     if len(tokens) >= 3:
                         data["flavor"] = tokens[2]
-                elif tokens[0].lower() in ("app", "run", "build", "deploy") and len(tokens) >= 3:
+                elif verb in ("app", "run", "build", "deploy") and len(tokens) >= 3:
                     data = {"app": tokens[1], "templateId": tokens[2]}
                     if len(tokens) >= 4:
                         data["flavor"] = tokens[3]

@@ -15,6 +15,7 @@ import pipelines
 import qr
 import sentinel
 import server_manager
+import store_access
 from config import (
     add_app as config_add_app,
     allow_workspace as config_allow_workspace,
@@ -178,6 +179,14 @@ pause_queue = deploy_queue.pause_queue
 resume_queue = deploy_queue.resume_queue
 stop_current_queue_item = deploy_queue.stop_current_queue_item
 retry_queue_item = deploy_queue.retry_queue_item
+
+# Feature 7: Store Access & Tester/Device Diagnostics
+lookup_testflight_account = store_access.lookup_testflight_account
+check_ios_device_access = store_access.check_ios_device_access
+get_store_distribution_status = store_access.get_store_distribution_status
+inspect_ipa_provisioning = store_access.inspect_ipa_provisioning
+inspect_play_tracks = store_access.inspect_play_tracks
+invite_testflight_tester = store_access.invite_testflight_tester
 
 
 def get_github_status(app_id: str = "") -> dict:

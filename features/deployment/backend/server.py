@@ -621,6 +621,35 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                 app_id = query.get("app", [""])[0]
                 self.write_json(router.inspect_app_security(app_id=app_id))
                 return
+            if parsed.path == "/api/deployment/store/testflight-lookup":
+                q = query.get("q", query.get("query", [""]))[0]
+                app_id = query.get("app", [""])[0]
+                flavor = query.get("flavor", [""])[0]
+                include_sandbox = query.get("sandbox", [""])[0].lower() in ("1", "true", "yes")
+                self.write_json(router.lookup_testflight_account(
+                    query=q,
+                    app_id=app_id,
+                    flavor=flavor,
+                    include_sandbox=include_sandbox,
+                ))
+                return
+            if parsed.path == "/api/deployment/store/devices":
+                q = query.get("q", query.get("query", [""]))[0]
+                app_id = query.get("app", [""])[0]
+                flavor = query.get("flavor", ["prod"])[0]
+                ipa_path = query.get("ipaPath", [""])[0]
+                self.write_json(router.check_ios_device_access(
+                    query=q,
+                    app_id=app_id,
+                    flavor=flavor,
+                    ipa_path=ipa_path,
+                ))
+                return
+            if parsed.path == "/api/deployment/store/status":
+                app_id = query.get("app", [""])[0]
+                flavor = query.get("flavor", ["prod"])[0]
+                self.write_json(router.get_store_distribution_status(app_id=app_id, flavor=flavor))
+                return
             if parsed.path.startswith("/api/deployment/download/"):
                 target = parsed.path.split("/api/deployment/download/", 1)[1].strip()
                 self.serve_apk_download(target, query)
@@ -832,7 +861,19 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                         raw_text = (form.get("text") or [""])[0].strip()
                         tokens = raw_text.split()
                         if tokens:
-                            if tokens[0].lower() in ("pipe", "pipeline", "run-pipeline") and len(tokens) >= 2:
+                            verb = tokens[0].lower()
+                            if verb in ("whois", "testflight", "tester"):
+                                data["action"] = "testflight_lookup"
+                                data["query"] = " ".join(tokens[1:]).strip()
+                            elif verb in ("devices", "udid", "device"):
+                                data["action"] = "ios_device_check"
+                                data["query"] = " ".join(tokens[1:]).strip()
+                            elif verb in ("store-status", "store", "tracks") and len(tokens) >= 2:
+                                data["action"] = "store_status"
+                                data["app"] = tokens[1]
+                                if len(tokens) >= 3:
+                                    data["flavor"] = tokens[2]
+                            elif verb in ("pipe", "pipeline", "run-pipeline") and len(tokens) >= 2:
                                 data["pipeline"] = tokens[1]
                                 if len(tokens) >= 3:
                                     data["app"] = tokens[2]
@@ -856,6 +897,55 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
 
                 if self.headers.get("X-GitHub-Event", "").strip().lower() == "ping":
                     self.write_json({"success": True, "message": "Pong! GitHub webhook registered successfully."})
+                    return
+
+                chat_action = str(data.get("action") or "").strip()
+                if chat_action == "testflight_lookup":
+                    res = router.lookup_testflight_account(
+                        query=str(data.get("query") or ""),
+                        app_id=str(data.get("app") or ""),
+                        flavor=str(data.get("flavor") or ""),
+                        include_sandbox=bool(data.get("sandbox")),
+                    )
+                    if is_slack_slash:
+                        res["response_type"] = "ephemeral"
+                        res["text"] = res.get("summaryText") or res.get("error") or "TestFlight lookup complete."
+                    self.write_json(res, status=200 if res.get("success") else 400)
+                    return
+                if chat_action == "ios_device_check":
+                    res = router.check_ios_device_access(
+                        query=str(data.get("query") or ""),
+                        app_id=str(data.get("app") or ""),
+                        flavor=str(data.get("flavor") or "prod"),
+                    )
+                    if is_slack_slash:
+                        lines = [f"iOS Devices matching '{res.get('query') or '*'}' ({res.get('deviceCount', 0)}):"]
+                        for d in (res.get("devices") or [])[:12]:
+                            lines.append(f"- {d.get('udid')} ({d.get('name') or 'unnamed'}) [{d.get('statusLabel')}]")
+                        if res.get("advisories"):
+                            lines.append("Note: " + res["advisories"][0])
+                        res["response_type"] = "ephemeral"
+                        res["text"] = "\n".join(lines)
+                    self.write_json(res, status=200 if res.get("success") else 400)
+                    return
+                if chat_action == "store_status":
+                    res = router.get_store_distribution_status(
+                        app_id=str(data.get("app") or ""),
+                        flavor=str(data.get("flavor") or "prod"),
+                    )
+                    if is_slack_slash:
+                        ios_b = (res.get("ios") or {}).get("builds") or []
+                        and_t = (res.get("android") or {}).get("tracks") or []
+                        lines = [f"Store status for {data.get('app')} ({data.get('flavor') or 'prod'}):"]
+                        if ios_b:
+                            b0 = ios_b[0]
+                            lines.append(f"- iOS TestFlight latest: {b0.get('version')} ({b0.get('buildNumber')}) [{b0.get('processingState')}]")
+                        for tr in and_t:
+                            rel = (tr.get("releases") or [{}])[0]
+                            lines.append(f"- Play {tr.get('track')}: {rel.get('status') or 'none'} {rel.get('versionCodes') or []}")
+                        res["response_type"] = "ephemeral"
+                        res["text"] = "\n".join(lines)
+                    self.write_json(res, status=200 if res.get("success") else 400)
                     return
 
                 app_id = str(data.get("app") or data.get("app_id") or data.get("appName") or (query_params.get("app") or [""])[0]).strip()
@@ -1179,6 +1269,20 @@ class DeploymentHandler(http.server.SimpleHTTPRequestHandler):
                     release_notes=str(data.get("releaseNotes") or ""),
                     locale=str(data.get("locale") or "en-US").strip(),
                     save_to_files=data.get("saveToFiles") is not False,
+                ))
+                return
+
+            if parsed.path == "/api/deployment/store/testflight-invite":
+                self.write_json(router.invite_testflight_tester(
+                    app_id=str(data.get("app") or "").strip(),
+                    email=str(data.get("email") or "").strip(),
+                    first_name=str(data.get("firstName") or "").strip(),
+                    last_name=str(data.get("lastName") or "").strip(),
+                    group_id=str(data.get("groupId") or "").strip(),
+                    group_name=str(data.get("groupName") or "").strip(),
+                    resend=bool(data.get("resend")),
+                    confirmed=bool(data.get("confirmed")),
+                    flavor=str(data.get("flavor") or "prod").strip(),
                 ))
                 return
 
