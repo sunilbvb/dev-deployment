@@ -4,6 +4,7 @@ import type {
   CredentialsStatus,
   DeployConfig,
   DoctorReport,
+  DeviceAccessResponse,
   HistoryEntry,
   InspectWorkspaceResponse,
   JobInfo,
@@ -14,6 +15,8 @@ import type {
   ReleaseNotesResponse,
   SentinelReport,
   ServerStatusInfo,
+  StoreStatusResponse,
+  TestFlightLookupResponse,
   WorkspacesResponse,
 } from '../types';
 
@@ -459,4 +462,45 @@ export const api = {
     apiFetch<{ success: boolean; title?: string; content?: string; filename?: string; error?: string }>(
       `/api/deployment/docs?doc=${encodeURIComponent(docId)}`,
     ),
+
+  // Store Access, TestFlight & Devices
+  lookupTestflightAccount: (params: { query?: string; app?: string; flavor?: string; sandbox?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('q', params.query);
+    if (params.app) qs.set('app', params.app);
+    if (params.flavor) qs.set('flavor', params.flavor);
+    if (params.sandbox) qs.set('sandbox', '1');
+    return apiFetch<TestFlightLookupResponse>(`/api/deployment/store/testflight-lookup?${qs.toString()}`);
+  },
+  checkIosDeviceAccess: (params: { query?: string; app?: string; flavor?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('q', params.query);
+    if (params.app) qs.set('app', params.app);
+    if (params.flavor) qs.set('flavor', params.flavor);
+    return apiFetch<DeviceAccessResponse>(`/api/deployment/store/devices?${qs.toString()}`);
+  },
+  getStoreDistributionStatus: (app: string, flavor = 'prod') =>
+    apiFetch<StoreStatusResponse>(
+      `/api/deployment/store/status?app=${encodeURIComponent(app)}&flavor=${encodeURIComponent(flavor)}`,
+    ),
+  inviteTestflightTester: (payload: {
+    app: string;
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    groupName?: string;
+    resend?: boolean;
+    confirmed?: boolean;
+    flavor?: string;
+  }) =>
+    apiFetch<{
+      success: boolean;
+      needsConfirmation?: boolean;
+      message?: string;
+      error?: string;
+      hint?: string;
+    }>('/api/deployment/store/testflight-invite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

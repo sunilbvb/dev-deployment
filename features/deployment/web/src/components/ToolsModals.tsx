@@ -34,6 +34,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, getAuthToken } from '../api/client';
+import { StoreAccessModal } from './StoreAccessModal';
 import type {
   DoctorReport,
   QueueStatus,
@@ -53,6 +54,7 @@ export type ActiveToolModal =
   | 'symbols'
   | 'version'
   | 'metadata'
+  | 'store_access'
   | 'docs'
   | 'server';
 
@@ -1048,6 +1050,12 @@ export const ToolsModals: React.FC<ToolsModalsProps> = ({
           }
         />
       </Dialog>
+      <StoreAccessModal
+        isOpen={activeModal === 'store_access'}
+        onClose={onClose}
+        selectedApp={selectedApp}
+        selectedFlavor={selectedFlavor}
+      />
     </>
   );
 };

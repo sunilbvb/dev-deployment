@@ -323,3 +323,138 @@ export interface ServerStatusInfo {
   authToken?: string;
   keepAwake?: KeepAwakeStatus;
 }
+
+export interface TestFlightGroupInfo {
+  id: string;
+  name: string;
+  isInternalGroup?: boolean;
+  publicLinkEnabled?: boolean;
+  publicLink?: string;
+  bundleId?: string;
+  appName?: string;
+  validBuilds?: number;
+  processingBuilds?: number;
+  expiredBuilds?: number;
+  latestBuild?: {
+    version?: string;
+    buildNumber?: string;
+    processingState?: string;
+    expired?: boolean;
+    externalBuildState?: string;
+    internalBuildState?: string;
+  } | null;
+}
+
+export interface TestFlightMatch {
+  id: string;
+  kind: 'external_tester' | 'internal_user' | 'sandbox_tester';
+  kindLabel: string;
+  keyId?: string;
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  state: string;
+  inviteType?: string;
+  roles?: string[];
+  apps?: Array<{ id?: string; name?: string; bundleId?: string }>;
+  groups?: TestFlightGroupInfo[];
+  canDownload?: boolean;
+  blockers?: string[];
+}
+
+export interface TestFlightLookupResponse {
+  success: boolean;
+  configured?: boolean;
+  query?: string;
+  matchCount?: number;
+  matches?: TestFlightMatch[];
+  scannedApps?: Array<{ id?: string; name?: string; bundleId?: string }>;
+  advisories?: string[];
+  permissionWarnings?: string[];
+  errors?: Array<{ message?: string; hint?: string; statusCode?: number }>;
+  summaryText?: string;
+  error?: string;
+  hint?: string;
+}
+
+export interface DeviceAccessEntry {
+  udid: string;
+  name?: string;
+  model?: string;
+  deviceClass?: string;
+  portalStatus?: string;
+  addedDate?: string;
+  inPortal: boolean;
+  inIpaProfile: boolean;
+  statusLabel: string;
+  diagnosis: string;
+}
+
+export interface DeviceAccessResponse {
+  success: boolean;
+  query?: string;
+  portalConfigured?: boolean;
+  portalDeviceCount?: number;
+  ipaDeviceCount?: number;
+  deviceCount?: number;
+  devices?: DeviceAccessEntry[];
+  ipa?: {
+    hasIpa?: boolean;
+    filename?: string;
+    ipaPath?: string;
+    hasProvisioningProfile?: boolean;
+    profile?: {
+      name?: string;
+      teamId?: string;
+      teamName?: string;
+      bundleId?: string;
+      profileType?: string;
+      expirationDate?: string;
+    };
+  };
+  advisories?: string[];
+  permissionWarnings?: string[];
+  error?: string;
+}
+
+export interface StoreStatusResponse {
+  success: boolean;
+  appId?: string;
+  flavor?: string;
+  ios?: {
+    configured?: boolean;
+    apps?: Array<{ id?: string; name?: string; bundleId?: string }>;
+    groups?: TestFlightGroupInfo[];
+    builds?: Array<{
+      id: string;
+      bundleId?: string;
+      version?: string;
+      buildNumber?: string;
+      processingState?: string;
+      expired?: boolean;
+      externalBuildState?: string;
+      internalBuildState?: string;
+      betaGroupIds?: string[];
+    }>;
+    warnings?: string[];
+    error?: string;
+  };
+  android?: {
+    configured?: boolean;
+    packageName?: string;
+    serviceAccountEmail?: string;
+    tracks?: Array<{
+      track: string;
+      releases?: Array<{
+        name?: string;
+        status?: string;
+        versionCodes?: string[];
+        userFraction?: number;
+      }>;
+    }>;
+    warnings?: string[];
+    error?: string;
+  };
+  error?: string;
+}

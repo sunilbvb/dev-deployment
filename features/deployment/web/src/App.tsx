@@ -48,6 +48,7 @@ import {
   Sun,
   Tag,
   Trash2,
+  Users,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -810,6 +811,7 @@ function DashboardContent({
         <SideNavItem label="Symbol Vault" icon={<Wrench size={15} />} onClick={() => setActiveToolModal('symbols')} />
         <SideNavItem label="Version & Changelog" icon={<Tag size={15} />} onClick={() => setActiveToolModal('version')} />
         <SideNavItem label="Store Metadata" icon={<FileText size={15} />} onClick={() => setActiveToolModal('metadata')} />
+        <SideNavItem label="Store & Testers" icon={<Users size={15} />} onClick={() => setActiveToolModal('store_access')} />
         <SideNavItem label="Security Audit" icon={<ShieldCheck size={15} />} onClick={() => setActiveToolModal('security')} />
         <SideNavItem label="Docs & Guides" icon={<BookOpen size={15} />} onClick={() => setActiveToolModal('docs')} />
       </SideNavSection>
