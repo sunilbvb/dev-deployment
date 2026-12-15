@@ -142,13 +142,22 @@ base class DeploymentMcpServer extends MCPServer
     Map<String, Object?> a,
     String reason,
   ) async {
-    final what = a['templateId'] ?? a['pipelineId'] ?? t.name;
+    final isInvite = t.name == 'testflight_invite';
+    final what = isInvite
+        ? (a['email'] ?? 'tester')
+        : (a['templateId'] ?? a['pipelineId'] ?? t.name);
+    final header = isInvite
+        ? 'Approve TestFlight tester invite?'
+        : 'Approve PROD store deploy?';
+    final detailLabel = isInvite
+        ? 'Email'
+        : (a['pipelineId'] != null ? 'Pipeline' : 'Command');
     final r = await elicit(
       ElicitRequest.form(
         message:
-            'Approve PROD store deploy?\n'
+            '$header\n'
             'App: ${a['app']}  •  Flavor: ${a['flavor'] ?? 'default'}  •  '
-            '${a['pipelineId'] != null ? 'Pipeline' : 'Command'}: $what\n'
+            '$detailLabel: $what\n'
             '${a['workspace'] != null ? 'Project: ${a['workspace']}\n' : ''}'
             '$reason',
         requestedSchema: Schema.object(

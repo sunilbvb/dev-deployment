@@ -182,6 +182,88 @@ final List<ToolSpec> toolSpecs = [
     }),
   ),
 
+  // ---- Store access, TestFlight & Devices ----
+  ToolSpec(
+    'testflight_lookup',
+    'Search TestFlight external testers, App Store Connect internal users, and '
+        'optional sandbox IAP accounts by colleague name, email, domain, or '
+        'group. Also reports invite state, group builds, and Apple caveats.',
+    props: {
+      'query': Schema.string(
+        description: 'Name, email, or domain substring. Omit to list all.',
+      ),
+      'app': _app,
+      'flavor': _flavor,
+      'sandbox': Schema.bool(
+        description: 'Include Sandbox IAP accounts in results.',
+      ),
+    },
+    openWorld: true,
+    request: (a) => Req('GET', '${_d}store/testflight-lookup', query: {
+      'q': _s(a, 'query'),
+      'app': _s(a, 'app'),
+      'flavor': _s(a, 'flavor'),
+      if (a['sandbox'] == true) 'sandbox': '1',
+    }),
+  ),
+  ToolSpec(
+    'ios_device_check',
+    'Compare registered Apple Developer Portal iOS device UDIDs against the '
+        'built .ipa embedded.mobileprovision to diagnose OTA install failures.',
+    props: {
+      'query': Schema.string(description: 'UDID or device name substring.'),
+      'app': _app,
+      'flavor': _flavor,
+    },
+    openWorld: true,
+    request: (a) => Req('GET', '${_d}store/devices', query: {
+      'q': _s(a, 'query'),
+      'app': _s(a, 'app'),
+      'flavor': _s(a, 'flavor'),
+    }),
+  ),
+  ToolSpec(
+    'store_status',
+    'Live iOS TestFlight builds/groups and Android Google Play track release '
+        'statuses (flags draft vs completed releases).',
+    props: {'app': _app, 'flavor': _flavor},
+    required: ['app'],
+    openWorld: true,
+    request: (a) => Req('GET', '${_d}store/status', query: {
+      'app': _s(a, 'app'),
+      'flavor': _s(a, 'flavor'),
+    }),
+  ),
+  ToolSpec(
+    'testflight_invite',
+    'Invite a colleague to a TestFlight beta group or resend their invite. '
+        'Requires user confirmation (`confirmed`).',
+    props: {
+      'app': _app,
+      'email': Schema.string(description: 'Colleague email address.'),
+      'firstName': Schema.string(),
+      'lastName': Schema.string(),
+      'groupName': Schema.string(description: 'Beta group name (optional).'),
+      'resend': Schema.bool(description: 'Resend invite to an existing tester.'),
+      'flavor': _flavor,
+      'confirmed': _confirmed,
+    },
+    required: ['app', 'email'],
+    readOnly: false,
+    openWorld: true,
+    gated: true,
+    request: (a) => Req('POST', '${_d}store/testflight-invite', body: {
+      'app': a['app'],
+      'email': a['email'],
+      if (a['firstName'] != null) 'firstName': a['firstName'],
+      if (a['lastName'] != null) 'lastName': a['lastName'],
+      if (a['groupName'] != null) 'groupName': a['groupName'],
+      if (a['resend'] != null) 'resend': a['resend'],
+      if (a['flavor'] != null) 'flavor': a['flavor'],
+      'confirmed': a['confirmed'] == true,
+    }),
+  ),
+
   // ---- Commands and jobs ----
   ToolSpec(
     'list_commands',

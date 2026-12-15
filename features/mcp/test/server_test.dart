@@ -119,6 +119,30 @@ void main() {
       expect((api.calls.single['body'] as Map)['confirmed'], false);
     });
 
+    test('testflight_lookup forwards query, app, flavor, and sandbox', () async {
+      await callTool(api, 'testflight_lookup', {
+        'query': 'rahul',
+        'app': 'consumer',
+        'flavor': 'staging',
+        'sandbox': true,
+      });
+      final c = api.calls.single;
+      expect([c['method'], c['path']], ['GET', '/api/deployment/store/testflight-lookup']);
+      expect(c['query'], {
+        'q': 'rahul',
+        'app': 'consumer',
+        'flavor': 'staging',
+        'sandbox': '1',
+      });
+    });
+
+    test('ios_device_check and store_status hit expected endpoints', () async {
+      await callTool(api, 'ios_device_check', {'query': '00008110', 'app': 'consumer'});
+      await callTool(api, 'store_status', {'app': 'consumer', 'flavor': 'prod'});
+      expect(api.calls[0]['path'], '/api/deployment/store/devices');
+      expect(api.calls[1]['path'], '/api/deployment/store/status');
+    });
+
     test('release notes are forwarded when present', () async {
       await callTool(api, 'run_command', {
         'app': 'a',
